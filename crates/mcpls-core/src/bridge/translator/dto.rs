@@ -1080,6 +1080,10 @@ pub struct ServerOutcome {
     /// What the server did for this call.
     #[serde(flatten)]
     pub status: ServerStatus,
+    /// Guidance for an empty answer or a recognized request failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "WorkspaceSymbolGuidance")]
+    pub guidance: Option<WorkspaceSymbolGuidance>,
 }
 
 /// Whether a server answered a workspace symbol search, and why not if it did not.
@@ -1110,6 +1114,44 @@ pub enum ServerStatus {
     CapabilityNotAdvertised,
 }
 
+/// An explanation and next action for a workspace symbol search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkspaceSymbolGuidance {
+    /// What the server answer or failure establishes.
+    pub reason: WorkspaceSymbolGuidanceReason,
+    /// A suggested action the client can take.
+    pub next_action: String,
+}
+
+/// Why workspace symbol search provides guidance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceSymbolGuidanceReason {
+    /// The provider returned zero candidates.
+    NoCandidates,
+    /// The kind filter removed every navigable candidate.
+    FilteredByKind,
+    /// TypeScript could not find a project for the search.
+    TypescriptNoProject,
+}
+
+impl WorkspaceSymbolGuidance {
+    pub(crate) fn for_reason(reason: WorkspaceSymbolGuidanceReason) -> Self {
+        use WorkspaceSymbolGuidanceReason::{FilteredByKind, NoCandidates, TypescriptNoProject};
+
+        let next_action = match reason {
+            NoCandidates | FilteredByKind => {
+                "The provider selects candidates before kind filtering. Try a more specific or qualified query, or open a likely file with get_document_outline."
+            }
+            TypescriptNoProject => crate::error::TYPESCRIPT_NO_PROJECT_NEXT_ACTION,
+        };
+        Self {
+            reason,
+            next_action: next_action.to_owned(),
+        }
+    }
+}
+
 /// Result of workspace symbol search.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct WorkspaceSymbolResult {
@@ -1133,6 +1175,10 @@ pub struct WorkspaceSymbolResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "IndexCoverage")]
     pub index_coverage: Option<IndexCoverage>,
+    /// Guidance for an empty answer when just one server was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "WorkspaceSymbolGuidance")]
+    pub guidance: Option<WorkspaceSymbolGuidance>,
     /// One entry per eligible server, in config order; present only when several servers were asked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub servers: Vec<ServerOutcome>,
@@ -2486,6 +2532,7 @@ impl ServerText for WorkspaceSymbolResult {
             truncated: _,
             positions_degraded: _,
             index_coverage: _,
+            guidance: _,
             servers: _,
         } = self;
         symbols.redact_server_text(redactions);

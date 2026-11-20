@@ -266,11 +266,31 @@ This tool has no document to route on, so mcpls asks every server that may answe
 With two or more eligible servers, requests run concurrently under each server's `request_timeout_seconds`. The merged response waits for all outcomes, so a slow peer can delay it until that peer's deadline. Successful results remain available when another server fails or times out. The result also carries:
 
 - `server` on every symbol: the server that produced it.
-- `servers`: one entry per asked server, in config order, with an `outcome` of `answered` (and `symbols`, the count it returned before `kind_filter` and `limit`), `initializing`, `unavailable` (failed to start, or its process died; the search never restarts it, so call `restart_server`), `timed_out`, `failed`, or `capability_not_advertised`. An `answered` entry with `symbols: 0` carries its own `index_coverage` note, and the top-level `index_coverage` is then omitted. An `answered` entry also carries `indexing_in_progress: true` when that server was still loading its workspace index while it answered, so its list may be incomplete; the field is omitted otherwise. It is a separate signal from `index_coverage`.
+- `servers`: one entry per asked server, in config order, with an `outcome` of `answered` (and `symbols`, the count of navigable symbols before `kind_filter` and `limit`), `initializing`, `unavailable` (failed to start, or its process died; the search never restarts it, so call `restart_server`), `timed_out`, `failed`, or `capability_not_advertised`. An `answered` entry with `symbols: 0` carries its own `index_coverage` note, and the top-level `index_coverage` is then omitted. An `answered` entry also carries `indexing_in_progress: true` when that server was still loading its workspace index while it answered, so its list may be incomplete; the field is omitted otherwise. It is a separate signal from `index_coverage`.
 
 Symbols are concatenated in configuration order. Exact duplicates within each producer are removed before the retained-result budget is consumed. Identical symbols from different producers remain separate, each with its own `server`. `kind_filter` and one global `limit` apply to the merged set (`truncated: true` marks a cut). A server that answers early cannot reorder the result. If no server answers, the call fails with the most specific error instead of returning an empty list, so an empty `symbols` next to a non-`answered` outcome means "that server could not say", not "no such symbol".
 
-When the server itself answers with no symbols, the result carries the same `index_coverage` note as `get_references`. It is not added when `limit` or `kind_filter` emptied a non-empty server answer.
+With one provider, an answer with no navigable symbols carries the same
+`index_coverage` note as `get_references`. A result emptied only by
+`kind_filter` or `limit` omits the note.
+
+An empty answer can include `guidance` with a `reason` and a `next_action`.
+The reason is `no_candidates` when the provider returned zero candidates and
+`filtered_by_kind` when the kind filter removed every navigable candidate.
+The provider selects candidates before mcpls applies the kind filter. Try a
+more specific or qualified query, or open a likely file with
+`get_document_outline`. The guidance appears on the result for a single
+provider or on each applicable `servers` row for a multi-provider search.
+An answer containing only symbols without ranges omits `guidance`.
+A result emptied only by the limit also omits it.
+
+If TypeScript reports that it has no project for the search, call
+`get_document_outline` with the absolute path of a source file in the
+intended TypeScript project. Then retry the same search. When another provider
+answers, the TypeScript provider has `outcome: "failed"` and its `guidance`
+has reason `typescript_no_project`. When the search fails and selects this
+error, MCP returns code `-32603` with `server`, `reason`, and `next_action`
+in the error data.
 
 ## get_document_highlights
 

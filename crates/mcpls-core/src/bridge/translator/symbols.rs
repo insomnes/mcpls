@@ -11,7 +11,8 @@ use lsp_types::{
 use super::Translator;
 use super::dto::{
     DocumentOutlineResult, DocumentSymbolsResult, Location, OutlineSymbol, ServerOutcome,
-    ServerStatus, Symbol, WorkspaceQuery, WorkspaceSymbol, WorkspaceSymbolResult, lsp_kind_to_u32,
+    ServerStatus, Symbol, WorkspaceQuery, WorkspaceSymbol, WorkspaceSymbolGuidance,
+    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, lsp_kind_to_u32,
 };
 use super::encoding_ctx::EncodingCtx;
 use super::kind_filter::SymbolKindFilter;
@@ -358,7 +359,8 @@ impl Translator {
 
         let response =
             budgeted::<lsp_types::WorkspaceSymbolRequest>(&client, workspace_symbol_params(query))
-                .await?;
+                .await
+                .map_err(|error| classify_workspace_symbol_error(error, &server_id))?;
 
         let ctx = self.encoding_ctx(&server_id);
 
@@ -367,10 +369,14 @@ impl Translator {
         // `EncodingCtx::normalize_range` (a disk read on a cache miss) on
         // each one -- bounds the *normalization* loop's cost to `limit`;
         // this collection loop itself still scans the full response (#474).
-        let mut raw_symbols = raw_workspace_symbols(response, &ctx);
-        let server_answered_empty = raw_symbols.is_empty();
+        let (mut raw_symbols, no_candidates) = raw_workspace_symbols(response, &ctx);
+        let no_navigable_candidates = raw_symbols.is_empty();
 
         raw_symbols.retain(|symbol| symbol.kind_matches(kind_filter));
+        let guidance = empty_search_guidance(
+            no_candidates,
+            !no_navigable_candidates && raw_symbols.is_empty(),
+        );
         let effective_limit = effective_limit(limit);
         let truncated = raw_symbols.len() > effective_limit;
         raw_symbols.truncate(effective_limit);
@@ -380,12 +386,13 @@ impl Translator {
             symbols.push(raw.normalize(&ctx, None).await);
         }
 
-        let index_coverage = server_answered_empty.then(|| self.index_coverage(&server_id));
+        let index_coverage = no_navigable_candidates.then(|| self.index_coverage(&server_id));
         Ok(WorkspaceSymbolResult {
             symbols,
             truncated,
             positions_degraded: ctx.positions_degraded(),
             index_coverage,
+            guidance,
             servers: Vec::new(),
         })
     }
@@ -448,13 +455,17 @@ impl Translator {
                     },
                     id: id.clone(),
                 });
-                let raw = raw_workspace_symbols(response, &producer.ctx);
+                let (raw, no_candidates) = raw_workspace_symbols(response, &producer.ctx);
                 let returned = raw.len();
-                merged.extend(
-                    &producer,
-                    raw.into_iter()
-                        .filter(|symbol| symbol.kind_matches(kind_filter)),
+                let mut matching = raw
+                    .into_iter()
+                    .filter(|symbol| symbol.kind_matches(kind_filter))
+                    .peekable();
+                let guidance = empty_search_guidance(
+                    no_candidates,
+                    returned != 0 && matching.peek().is_none(),
                 );
+                merged.extend(&producer, matching);
                 outcomes.push(ServerOutcome {
                     server: id.clone(),
                     status: ServerStatus::Answered {
@@ -462,6 +473,7 @@ impl Translator {
                         index_coverage: (returned == 0).then(|| self.index_coverage(&id)),
                         indexing_in_progress: indexing.indexing_in_progress,
                     },
+                    guidance,
                 });
                 Recorded::Producer(producer)
             }
@@ -473,7 +485,11 @@ impl Translator {
                     error = %failure,
                     "workspace symbol search: server did not answer"
                 );
-                outcomes.push(ServerOutcome { server: id, status });
+                outcomes.push(ServerOutcome {
+                    server: id,
+                    status,
+                    guidance: failure.guidance(),
+                });
                 Recorded::Failure(failure)
             }
         };
@@ -504,6 +520,7 @@ impl Translator {
                 .filter_map(|producer| producer.ctx.positions_degraded())
                 .max(),
             index_coverage: None,
+            guidance: None,
             servers: outcomes,
         })
     }
@@ -545,7 +562,9 @@ impl Translator {
         let before = self.sample_indexing(id).await;
         let response = budgeted::<lsp_types::WorkspaceSymbolRequest>(&client, params)
             .await
-            .map_err(MemberFailure::from_request_error)?;
+            .map_err(|error| {
+                MemberFailure::from_request_error(classify_workspace_symbol_error(error, id))
+            })?;
         let after = self.sample_indexing(id).await;
         Ok(Indexed::new(response, before.union(after)))
     }
@@ -604,6 +623,47 @@ impl Translator {
     }
 }
 
+/// Recognize the tsserver diagnostic only on the workspace symbol request path.
+fn classify_workspace_symbol_error(error: Error, server_id: &ServerId) -> Error {
+    if let Error::LspServerError(response) = &error
+        && response.code == 1
+    {
+        let mut lines = response.message.lines();
+        // typescript-language-server puts the tsserver role and version in
+        // the header and the immediate cause on the next line.
+        let header = lines.next().and_then(|line| line.split_once("> "));
+        if let Some(("<syntax" | "<semantic" | "<main" | "<diagnostics", diagnostic)) = header
+            && let Some(version) = diagnostic
+                .strip_prefix("TypeScript Server Error (")
+                .and_then(|suffix| suffix.strip_suffix(')'))
+            && version.starts_with(|ch: char| ch.is_ascii_digit())
+            && version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
+            && lines.next() == Some("No Project.")
+        {
+            return Error::WorkspaceSymbolTypescriptNoProject {
+                server_id: server_id.clone(),
+            };
+        }
+    }
+    error
+}
+
+fn empty_search_guidance(
+    no_candidates: bool,
+    filtered_all: bool,
+) -> Option<WorkspaceSymbolGuidance> {
+    let reason = if no_candidates {
+        WorkspaceSymbolGuidanceReason::NoCandidates
+    } else if filtered_all {
+        WorkspaceSymbolGuidanceReason::FilteredByKind
+    } else {
+        return None;
+    };
+    Some(WorkspaceSymbolGuidance::for_reason(reason))
+}
+
 /// The answer of one fan-out member.
 type Answer =
     std::result::Result<Indexed<Option<lsp_types::WorkspaceSymbolResponse>>, MemberFailure>;
@@ -640,6 +700,16 @@ impl MemberFailure {
             Self::Failed(_) => ServerStatus::Failed,
             Self::CapabilityNotAdvertised(_) => ServerStatus::CapabilityNotAdvertised,
         }
+    }
+
+    fn guidance(&self) -> Option<WorkspaceSymbolGuidance> {
+        matches!(
+            self,
+            Self::Failed(Error::WorkspaceSymbolTypescriptNoProject { .. })
+        )
+        .then(|| {
+            WorkspaceSymbolGuidance::for_reason(WorkspaceSymbolGuidanceReason::TypescriptNoProject)
+        })
     }
 
     /// Whether the member broke rather than being merely early or incapable.
@@ -904,7 +974,7 @@ impl RawWorkspaceSymbol {
     }
 }
 
-/// The symbols of a workspace symbol response, in server order.
+/// The navigable symbols in server order, and whether the answer had no candidates.
 ///
 /// Not filtered to workspace roots -- like other read-only navigation results
 /// (see `WorkspaceRoots::admits_uri`'s doc comment), a legitimate
@@ -914,8 +984,13 @@ impl RawWorkspaceSymbol {
 fn raw_workspace_symbols(
     response: Option<lsp_types::WorkspaceSymbolResponse>,
     ctx: &EncodingCtx,
-) -> Vec<RawWorkspaceSymbol> {
-    match response {
+) -> (Vec<RawWorkspaceSymbol>, bool) {
+    let no_candidates = match &response {
+        Some(lsp_types::WorkspaceSymbolResponse::SymbolInformationList(list)) => list.is_empty(),
+        Some(lsp_types::WorkspaceSymbolResponse::WorkspaceSymbolList(list)) => list.is_empty(),
+        None => true,
+    };
+    let navigable = match response {
         Some(lsp_types::WorkspaceSymbolResponse::SymbolInformationList(list)) => list
             .into_iter()
             .map(|sym| {
@@ -946,7 +1021,8 @@ fn raw_workspace_symbols(
             })
             .collect(),
         None => Vec::new(),
-    }
+    };
+    (navigable, no_candidates)
 }
 
 #[cfg(test)]

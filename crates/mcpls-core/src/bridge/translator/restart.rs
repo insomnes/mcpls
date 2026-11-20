@@ -217,6 +217,7 @@ impl RestartFailure {
             // Spawning a replacement never yields the variants below; they are
             // reported as an initialization failure rather than a new reason.
             | Error::McpServerStart(_)
+            | Error::WorkspaceSymbolTypescriptNoProject { .. }
             | Error::PathToUri(_)
             | Error::HttpBind { .. }
             | Error::InvalidClientPath(_)

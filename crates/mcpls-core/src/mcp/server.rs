@@ -65,7 +65,8 @@ use crate::bridge::{
     KindFilterInput, NotificationCache, OutgoingCallsResult, Position, PositionEncoding,
     PositionRange, ReferencesResult, RenameResult, RestartServerResult, RouteSignals,
     SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult,
-    SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolResult,
+    SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolGuidance,
+    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult,
 };
 use crate::config::{McpConfig, ProjectConfigStatus, ToolPrefix, ToolProfile};
 use crate::redaction::{Redactions, ServerText};
@@ -375,7 +376,27 @@ fn map_bridge_error(e: crate::error::Error) -> McpError {
         crate::error::McpErrorKind::SymbolResolution(data) => {
             error_with_data(ErrorCode::INVALID_PARAMS, message, &data)
         }
-        crate::error::McpErrorKind::Internal => McpError::internal_error(message, None),
+        crate::error::McpErrorKind::Internal => {
+            if let crate::error::Error::WorkspaceSymbolTypescriptNoProject { server_id } = &e {
+                let guidance = WorkspaceSymbolGuidance::for_reason(
+                    WorkspaceSymbolGuidanceReason::TypescriptNoProject,
+                );
+                let server = crate::util::truncate_str(
+                    server_id.as_str(),
+                    crate::bridge::MAX_SERVER_ID_BYTES,
+                );
+                McpError::internal_error(
+                    message,
+                    Some(serde_json::json!({
+                        "server": server,
+                        "reason": guidance.reason,
+                        "next_action": guidance.next_action,
+                    })),
+                )
+            } else {
+                McpError::internal_error(message, None)
+            }
+        }
         crate::error::McpErrorKind::Retryable(data) => {
             error_with_data(ErrorCode(data.code()), message, &data)
         }
@@ -1696,7 +1717,7 @@ impl McplsServer {
 
     /// Search for symbols across the workspace.
     #[tool(
-        description = concat!("Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
+        description = concat!("Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. Optional guidance explains empty answers and TypeScript project recovery. Find it on the result, the relevant server row, or in TypeScript error data. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
         title = "Workspace Symbol Search"
     )]
     async fn workspace_symbol_search(
@@ -3374,6 +3395,7 @@ impl ServerHandler for McplsServer {
 #[cfg(test)]
 mod tests {
     include!("server/symbol_refs_tests.rs");
+    include!("server/workspace_symbol_guidance_tests.rs");
 
     use std::assert_matches;
     use std::path::Path;

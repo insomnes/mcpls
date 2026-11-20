@@ -83,7 +83,8 @@ pub(crate) use translator::{
     InlayHintsResult, Interest, MAX_COMPANION_FILES, MAX_SWEPT_FILES_PER_TICK,
     NotificationReceivers, NotificationWiring, OutgoingCallsResult, SWEEP_INTERVAL,
     ServerLogsResult, ServerMessagesResult, SignatureHelpResult, SweepContext, SweepMemo,
-    ToolSupportSnapshot, WorkspaceSymbolResult, call_graph,
+    ToolSupportSnapshot, WorkspaceSymbolGuidance, WorkspaceSymbolGuidanceReason,
+    WorkspaceSymbolResult, call_graph,
 };
 #[cfg(test)]
 pub(crate) use workspace_roots::{CanonicalizeFn, ProcessCwd};

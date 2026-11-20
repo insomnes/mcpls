@@ -12827,7 +12827,7 @@
   {
     "name": "workspace_symbol_search",
     "title": "Workspace Symbol Search",
-    "description": "Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
+    "description": "Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. Optional guidance explains empty answers and TypeScript project recovery. Find it on the result, the relevant server row, or in TypeScript error data. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -12992,6 +12992,9 @@
           "oneOf": [
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "index_coverage": {
                   "$ref": "#/$defs/IndexCoverage"
                 },
@@ -13020,6 +13023,9 @@
             },
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "outcome": {
                   "const": "initializing",
                   "type": "string"
@@ -13036,6 +13042,9 @@
             },
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "outcome": {
                   "const": "unavailable",
                   "type": "string"
@@ -13052,6 +13061,9 @@
             },
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "outcome": {
                   "const": "timed_out",
                   "type": "string"
@@ -13068,6 +13080,9 @@
             },
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "outcome": {
                   "const": "failed",
                   "type": "string"
@@ -13084,6 +13099,9 @@
             },
             {
               "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
                 "outcome": {
                   "const": "capability_not_advertised",
                   "type": "string"
@@ -13177,10 +13195,44 @@
             "location"
           ],
           "type": "object"
+        },
+        "WorkspaceSymbolGuidance": {
+          "properties": {
+            "next_action": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/WorkspaceSymbolGuidanceReason"
+            }
+          },
+          "required": [
+            "reason",
+            "next_action"
+          ],
+          "type": "object"
+        },
+        "WorkspaceSymbolGuidanceReason": {
+          "oneOf": [
+            {
+              "const": "no_candidates",
+              "type": "string"
+            },
+            {
+              "const": "filtered_by_kind",
+              "type": "string"
+            },
+            {
+              "const": "typescript_no_project",
+              "type": "string"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
+        "guidance": {
+          "$ref": "#/$defs/WorkspaceSymbolGuidance"
+        },
         "index_coverage": {
           "$ref": "#/$defs/IndexCoverage"
         },

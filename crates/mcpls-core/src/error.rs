@@ -45,6 +45,8 @@ pub use crate::redaction::RedactedText;
 pub use crate::util::SizeExceeded;
 use crate::util::{MAX_ERROR_MESSAGE_CALLER_BYTES, escape_control, truncate_str};
 
+pub(crate) const TYPESCRIPT_NO_PROJECT_NEXT_ACTION: &str = "Call get_document_outline with the absolute path of a source file in the intended TypeScript project, then retry the same search.";
+
 mod codes;
 mod echo;
 mod launch;
@@ -649,6 +651,15 @@ pub enum Error {
     #[error("LSP server error: {} - {}", .0.code, sanitize_lsp_server_message(&.0.message))]
     LspServerError(JsonRpcError),
 
+    /// TypeScript could not find a project for the fileless workspace symbol request.
+    #[error(
+        "TypeScript has no project for workspace symbol search. {TYPESCRIPT_NO_PROJECT_NEXT_ACTION}"
+    )]
+    WorkspaceSymbolTypescriptNoProject {
+        /// The configured server that rejected the search.
+        server_id: ServerId,
+    },
+
     /// The MCP server could not complete its handshake with the client.
     #[error("failed to start MCP server")]
     McpServerStart(#[source] Box<dyn std::error::Error + Send + Sync>),
@@ -1239,6 +1250,7 @@ impl Error {
             Self::CallGraphRequestLimit
             | Self::LspInitFailed { .. }
             | Self::LspServerError(..)
+            | Self::WorkspaceSymbolTypescriptNoProject { .. }
             | Self::McpServerStart(_)
             | Self::TaskFailed { .. }
             | Self::StdioCapture(_)
@@ -1291,6 +1303,7 @@ impl Error {
             | Self::NoWorkspaceRoots(..) => true,
             Self::LspInitFailed { .. }
             | Self::LspServerError(..)
+            | Self::WorkspaceSymbolTypescriptNoProject { .. }
             | Self::McpServerStart(..)
             | Self::TaskFailed { .. }
             | Self::StdioCapture(..)
