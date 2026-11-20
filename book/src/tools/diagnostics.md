@@ -178,6 +178,10 @@ The structured response retains at most 256 diagnostics and 131072 compact
 UTF-8 JSON bytes. A diagnostic that exceeds the remaining byte budget is omitted.
 Workspace-selection and input errors still return MCP errors. In standalone
 mode, retry if the provider is still initializing (`-32051`, `ServerInitializing`).
+In dispatcher mode, provider startup can return the MCP error
+`workspace diagnostics provider unavailable` (`-32603`), including during
+startup backoff. Use `get_workspace_status` to check the provider's state,
+startup error, and retry delay.
 
 For ty 0.0.106, set its initialization option to enable workspace analysis:
 

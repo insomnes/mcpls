@@ -41,7 +41,7 @@ impl From<Error> for FailureReason {
         match error {
             Error::Timeout(_) => Self::Timeout,
             Error::LspServerError(_) => Self::ProviderError,
-            Error::ServerTerminated => Self::ProviderUnavailable,
+            Error::ServerTerminated | Error::ServerRestarted { .. } => Self::ProviderUnavailable,
             _ => Self::Unknown,
         }
     }
