@@ -28,6 +28,7 @@ enum Status {
 
 #[derive(Clone, Copy, JsonSchema, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 enum FailureReason {
     Timeout,
     ProviderError,
@@ -47,6 +48,7 @@ impl From<Error> for FailureReason {
 }
 
 #[derive(JsonSchema, Serialize)]
+#[schemars(inline)]
 struct Failure {
     reason: FailureReason,
     retryable: bool,
@@ -148,6 +150,7 @@ pub struct WorkspaceDiagnosticsReport {
     truncated: bool,
     diagnostics: Vec<WorkspaceDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Failure")]
     failure: Option<Failure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     position_encoding: Option<String>,
