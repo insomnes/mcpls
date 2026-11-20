@@ -146,6 +146,101 @@ fn error_code(error: rmcp::ServiceError, expected: &str) {
     }
 }
 
+/// TSX starts its routed provider from either file-scoped support or navigation.
+#[tokio::test]
+async fn cold_tsx_starts_the_routed_provider() {
+    for explicit in [false, true] {
+        let fixture = Fixture::new(4);
+        let unrelated = std::fs::read_to_string(&fixture.profile).unwrap();
+        let base = unrelated
+            .replace("language_id='python'", "language_id='typescript'")
+            .replace("['*.py']", "['*.ts','*.tsx']");
+        let react = unrelated
+            .replace("language_id='python'", "language_id='typescriptreact'")
+            .replace("['*.py']", "['*.tsx']");
+        let profile = if explicit {
+            format!("{unrelated}{base}{react}")
+        } else {
+            format!("{unrelated}{base}")
+        };
+        std::fs::write(&fixture.profile, profile).unwrap();
+        let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+        let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+        let provider = if explicit {
+            "typescriptreact"
+        } else {
+            "typescript"
+        };
+
+        for (root, check_support) in [(&fixture.main, true), (&fixture.linked, false)] {
+            let file = root.join("file.tsx");
+            let target = root.join("target.ts");
+            std::fs::write(
+                &file,
+                "import { value } from './target';\nconst view = <div>{value}</div>;\n",
+            )
+            .unwrap();
+            std::fs::write(&target, "\nexport const value = 1;\n").unwrap();
+            std::fs::write(root.join(".definition-target"), "target.ts\n").unwrap();
+
+            let status = || {
+                call(
+                    &client,
+                    "get_workspace_status",
+                    json!({"workspace_path":root}),
+                )
+            };
+            let cold = status().await.unwrap();
+            assert!(
+                cold["workspaces"][0]["servers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|server| server["state"] == "not_started"),
+                "{cold}"
+            );
+            if check_support {
+                let support = call(&client, "get_tool_support", json!({"file_path":file}))
+                    .await
+                    .unwrap();
+                assert_eq!(support["basis"], "runtime");
+                assert_eq!(support["languages"], json!(["typescriptreact"]));
+                assert!(
+                    support["tools"].as_array().unwrap().iter().any(|tool| {
+                        tool["name"] == "get_definition" && tool["coverage"] == "all"
+                    }),
+                    "{support}"
+                );
+            }
+            let args = json!({"file_path":file,"line":2,"character":20});
+            let result = call(&client, "get_definition", args.clone()).await.unwrap();
+            assert_eq!(
+                result["locations"][0]["uri"],
+                url::Url::from_file_path(&target).unwrap().as_str()
+            );
+            assert_eq!(result["locations"][0]["range"]["start"]["line"], 2);
+            let ready = status().await.unwrap();
+            for server in ready["workspaces"][0]["servers"].as_array().unwrap() {
+                if server["server"] == provider {
+                    assert_eq!(server["state"], "ready", "{ready}");
+                    assert!(server["pid"].as_u64().is_some_and(|pid| pid > 0), "{ready}");
+                } else {
+                    assert_eq!(server["state"], "not_started", "{ready}");
+                }
+            }
+            let hierarchy = call(&client, "get_outgoing_calls", args).await.unwrap();
+            let item = &hierarchy["calls"][0]["to"];
+            let follow = call(&client, "get_outgoing_calls", json!({"item":item}))
+                .await
+                .unwrap();
+            assert_eq!(follow["calls"][0]["to"]["data"], item["data"]);
+        }
+        dispatcher.shutdown().await;
+        client.cancel().await.unwrap();
+        task.await.unwrap();
+    }
+}
+
 /// A catalog/status request must not start LSP, and identical relative paths must use their own worktree cwd.
 #[tokio::test]
 async fn lazy_catalog_and_worktree_isolation() {

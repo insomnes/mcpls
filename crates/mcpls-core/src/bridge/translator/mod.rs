@@ -540,6 +540,33 @@ impl Translator {
         Arc::clone(&lock_std(&self.router))
     }
 
+    /// Resolves a configured document route in the same language order as a
+    /// bridge request, including the React fallback.
+    pub(crate) fn dispatcher_document_route(
+        router: &ToolRouter,
+        language: &LanguageId,
+        tool: ToolKind,
+    ) -> Option<ServerId> {
+        routing::LanguageCandidates::new(language.clone())
+            .iter()
+            .find_map(|candidate| router.resolve(candidate.as_str(), tool))
+            .cloned()
+    }
+
+    /// The configured providers for the reported document tools. Keep using
+    /// their configured routes so a scoped support call can retry failed starts.
+    pub(crate) fn dispatcher_support_routes(
+        &self,
+        language: &LanguageId,
+        tools: impl Iterator<Item = ToolKind>,
+    ) -> HashSet<ServerId> {
+        tools
+            .filter_map(|tool| {
+                Self::dispatcher_document_route(&self.configured_router, language, tool)
+            })
+            .collect()
+    }
+
     /// Uses the settled route first; a lost route can still demand its
     /// applicable configured provider through dispatcher retry/backoff.
     pub(crate) fn dispatcher_demand_route(
@@ -547,13 +574,9 @@ impl Translator {
         language: Option<&LanguageId>,
         tool: ToolKind,
     ) -> Option<ServerId> {
-        let resolve = |router: &ToolRouter| {
-            language
-                .map_or_else(
-                    || router.resolve_any(tool).ok(),
-                    |language| router.resolve(language.as_ref(), tool),
-                )
-                .cloned()
+        let resolve = |router: &ToolRouter| match language {
+            Some(language) => Self::dispatcher_document_route(router, language, tool),
+            None => router.resolve_any(tool).ok().cloned(),
         };
         resolve(&self.router_snapshot()).or_else(|| resolve(&self.configured_router))
     }

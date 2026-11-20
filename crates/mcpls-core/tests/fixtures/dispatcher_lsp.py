@@ -73,6 +73,10 @@ while True:
                 "identifier": "fixture", "interFileDependencies": True, "workspaceDiagnostics": True
             }
             result["capabilities"]["positionEncoding"] = "utf-8"
+    elif method == "textDocument/definition" and (root / ".definition-target").exists():
+        target = root / (root / ".definition-target").read_text().strip()
+        result = [{"uri": target.as_uri(), "range": {"start": {"line": 1, "character": 13},
+                   "end": {"line": 1, "character": 18}}}]
     elif method == "textDocument/diagnostic":
         if (root / ".diagnostics-error.json").exists():
             send({"jsonrpc": "2.0", "id": request["id"], "error": {"code": json.loads((root / ".diagnostics-error.json").read_text()), "message": "authored diagnostic failure"}})

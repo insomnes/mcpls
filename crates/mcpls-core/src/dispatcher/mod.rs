@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::WorkspaceRuntime;
-use crate::config::{DispatcherConfig, ServerConfig, WorkspaceTrust};
+use crate::config::{DispatcherConfig, ServerConfig, ToolKind, WorkspaceTrust, base_language_id};
 use crate::mcp::McplsServer;
 
 type Result<T> = std::result::Result<T, DispatchError>;
@@ -1236,21 +1236,51 @@ impl Resident {
         dispatcher: &Arc<Dispatcher>,
         file: Option<&Path>,
         local_only: bool,
-        tool: Option<crate::config::ToolKind>,
+        tool: Option<ToolKind>,
     ) -> Result<()> {
         let runtime = self.prepare(dispatcher).await?;
         if local_only {
             return Ok(());
         }
-        let language = Self::demand_language(runtime, file).await?;
-        let selected = Self::demand_route(runtime, language.as_ref(), tool);
+        let language = if let Some(file) = file {
+            Some(Self::demand_language(runtime, file).await?)
+        } else {
+            None
+        };
+        if let Some(tool) = tool {
+            let selected = runtime
+                .translator
+                .dispatcher_demand_route(language.as_ref(), tool);
+            return self
+                .demand_selected(runtime, |config| selected.as_ref() == Some(&config.id()))
+                .await;
+        }
         self.demand_selected(runtime, |config| {
-            (tool.is_none() || selected.as_ref() == Some(&config.id()))
-                && language
-                    .as_ref()
-                    .is_none_or(|language| &config.language_id == language)
+            language
+                .as_ref()
+                .is_none_or(|language| &config.language_id == language)
         })
         .await
+    }
+
+    pub(crate) async fn demand_file_support(
+        self: &Arc<Self>,
+        dispatcher: &Arc<Dispatcher>,
+        file: &Path,
+        tools: impl Iterator<Item = ToolKind>,
+    ) -> Result<()> {
+        let runtime = self.prepare(dispatcher).await?;
+        let language = Self::demand_language(runtime, file).await?;
+        if base_language_id(&language).is_some() {
+            let selected = runtime
+                .translator
+                .dispatcher_support_routes(&language, tools);
+            return self
+                .demand_selected(runtime, |config| selected.contains(&config.id()))
+                .await;
+        }
+        self.demand_selected(runtime, |config| config.language_id == language)
+            .await
     }
 
     pub(crate) async fn demand_named(
@@ -1365,31 +1395,17 @@ impl Resident {
         }
         Ok(())
     }
-    fn demand_route(
-        runtime: &WorkspaceRuntime,
-        language: Option<&crate::config::LanguageId>,
-        tool: Option<crate::config::ToolKind>,
-    ) -> Option<crate::config::ServerId> {
-        tool.and_then(|tool| runtime.translator.dispatcher_demand_route(language, tool))
-    }
     async fn demand_language(
         runtime: &WorkspaceRuntime,
-        file: Option<&Path>,
-    ) -> Result<Option<crate::config::LanguageId>> {
-        let language = if let Some(file) = file {
-            let path = crate::bridge::ClientPath::try_from(file.to_path_buf())
-                .map_err(|_| DispatchError::invalid(file))?;
-            Some(
-                runtime
-                    .translator
-                    .language_for_path(&path)
-                    .await
-                    .map_err(|_| DispatchError::invalid(file))?,
-            )
-        } else {
-            None
-        };
-        Ok(language)
+        file: &Path,
+    ) -> Result<crate::config::LanguageId> {
+        let path = crate::bridge::ClientPath::try_from(file.to_path_buf())
+            .map_err(|_| DispatchError::invalid(file))?;
+        runtime
+            .translator
+            .language_for_path(&path)
+            .await
+            .map_err(|_| DispatchError::invalid(file))
     }
     async fn wait_started(
         &self,

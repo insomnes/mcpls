@@ -11,7 +11,7 @@ use super::{
     PathBuf, ResolvedResource, RoleServer, SubscriptionContext, Target, ToolCallContext,
     ToolRouter, parse_client_path, parse_uri,
 };
-use crate::bridge::file_move_parent;
+use crate::bridge::{Translator, file_move_parent};
 use crate::dispatcher::{DispatchError, Lease};
 
 fn selector(
@@ -518,6 +518,23 @@ impl McplsServer {
                 .map_err(|_| {
                     McpError::internal_error("workspace diagnostics provider unavailable", None)
                 })?;
+        } else if name == "get_tool_support"
+            && let Some(file) = &file
+        {
+            let tools = super::McpTool::ALL.into_iter().filter_map(|tool| {
+                if tool.enabled(self.context.mcp.tool_profile)
+                    && let super::super::tool_support::ToolBackend::Document(kind) =
+                        tool.spec().backend
+                {
+                    Some(kind)
+                } else {
+                    None
+                }
+            });
+            resident
+                .demand_file_support(dispatcher, file, tools)
+                .await
+                .map_err(DispatchError::wire)?;
         } else {
             resident
                 .demand(dispatcher, file.as_deref(), local_only, tool)
@@ -569,12 +586,11 @@ impl McplsServer {
                 .language_for_path(&path)
                 .await
                 .map_err(|error| server.render_error(error))?;
-            server
-                .context
-                .translator
-                .router_snapshot()
-                .resolve(language.as_ref(), tool)
-                .cloned()
+            Translator::dispatcher_document_route(
+                &server.context.translator.router_snapshot(),
+                &language,
+                tool,
+            )
         } else {
             None
         };
@@ -635,9 +651,11 @@ impl McplsServer {
                     .language_for_path(&target)
                     .await
                     .map_err(|error| server.render_error(error))?;
-                origin = bundle_router
-                    .resolve(language.as_ref(), crate::config::ToolKind::CallHierarchy)
-                    .cloned();
+                origin = Translator::dispatcher_document_route(
+                    &bundle_router,
+                    &language,
+                    crate::config::ToolKind::CallHierarchy,
+                );
                 incarnation = origin
                     .as_ref()
                     .and_then(|origin| bundle_origins.get(origin))
