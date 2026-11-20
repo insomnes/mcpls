@@ -281,6 +281,8 @@ The provider selects candidates before mcpls applies the kind filter. Try a
 more specific or qualified query, or open a likely file with
 `get_document_outline`. The guidance appears on the result for a single
 provider or on each applicable `servers` row for a multi-provider search.
+Use the outline tool name advertised by `tools/list`, including any
+configured prefix.
 An answer containing only symbols without ranges omits `guidance`.
 A result emptied only by the limit also omits it.
 

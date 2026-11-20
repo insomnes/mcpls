@@ -45,7 +45,7 @@ pub use crate::redaction::RedactedText;
 pub use crate::util::SizeExceeded;
 use crate::util::{MAX_ERROR_MESSAGE_CALLER_BYTES, escape_control, truncate_str};
 
-pub(crate) const TYPESCRIPT_NO_PROJECT_NEXT_ACTION: &str = "Call get_document_outline with the absolute path of a source file in the intended TypeScript project, then retry the same search.";
+pub(crate) const TYPESCRIPT_NO_PROJECT_NEXT_ACTION: &str = "Find get_document_outline in tools/list and use its advertised name, including any configured prefix. Call it with the absolute path of a source file in the intended TypeScript project, then retry the same search.";
 
 mod codes;
 mod echo;

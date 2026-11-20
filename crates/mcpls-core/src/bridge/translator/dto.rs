@@ -1141,7 +1141,7 @@ impl WorkspaceSymbolGuidance {
 
         let next_action = match reason {
             NoCandidates | FilteredByKind => {
-                "The provider selects candidates before kind filtering. Try a more specific or qualified query, or open a likely file with get_document_outline."
+                "The provider selects candidates before kind filtering. Try a more specific or qualified query, or open a likely file with get_document_outline. Use the tool name from tools/list, including any configured prefix."
             }
             TypescriptNoProject => crate::error::TYPESCRIPT_NO_PROJECT_NEXT_ACTION,
         };
