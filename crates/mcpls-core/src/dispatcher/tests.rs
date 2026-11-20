@@ -82,6 +82,21 @@ impl Fixture {
             .map(|line| serde_json::from_str(line).unwrap())
             .collect()
     }
+    fn configure_tsx(&self, explicit: bool) {
+        let unrelated = std::fs::read_to_string(&self.profile).unwrap();
+        let base = unrelated
+            .replace("language_id='python'", "language_id='typescript'")
+            .replace("['*.py']", "['*.ts','*.tsx']");
+        let react = unrelated
+            .replace("language_id='python'", "language_id='typescriptreact'")
+            .replace("['*.py']", "['*.tsx']");
+        let profile = if explicit {
+            format!("{unrelated}{base}{react}")
+        } else {
+            format!("{unrelated}{base}")
+        };
+        std::fs::write(&self.profile, profile).unwrap();
+    }
     async fn wait_event(&self, event: &str, count: usize) {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
@@ -151,19 +166,7 @@ fn error_code(error: rmcp::ServiceError, expected: &str) {
 async fn cold_tsx_starts_the_routed_provider() {
     for explicit in [false, true] {
         let fixture = Fixture::new(4);
-        let unrelated = std::fs::read_to_string(&fixture.profile).unwrap();
-        let base = unrelated
-            .replace("language_id='python'", "language_id='typescript'")
-            .replace("['*.py']", "['*.ts','*.tsx']");
-        let react = unrelated
-            .replace("language_id='python'", "language_id='typescriptreact'")
-            .replace("['*.py']", "['*.tsx']");
-        let profile = if explicit {
-            format!("{unrelated}{base}{react}")
-        } else {
-            format!("{unrelated}{base}")
-        };
-        std::fs::write(&fixture.profile, profile).unwrap();
+        fixture.configure_tsx(explicit);
         let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
         let (client, task) = connect(fixture.server(dispatcher.clone())).await;
         let provider = if explicit {
@@ -239,6 +242,79 @@ async fn cold_tsx_starts_the_routed_provider() {
         client.cancel().await.unwrap();
         task.await.unwrap();
     }
+}
+
+/// A failed explicit React provider keeps its backoff and recovers on a direct retry.
+#[tokio::test]
+async fn cold_tsx_retries_the_explicit_provider_after_startup_failure() {
+    let fixture = Fixture::new(4);
+    fixture.configure_tsx(true);
+    let file = fixture.main.join("file.tsx");
+    let failure = fixture.main.join(".fail-start");
+    std::fs::write(&file, "const view = <div />;\n").unwrap();
+    std::fs::write(&failure, "").unwrap();
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let request = || {
+        call(
+            &client,
+            "get_hover",
+            json!({"file_path":file,"line":1,"character":7}),
+        )
+    };
+    let status = || {
+        call(
+            &client,
+            "get_workspace_status",
+            json!({"workspace_path":fixture.main}),
+        )
+    };
+
+    let retry_after = |error| {
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("unexpected startup error: {error:?}");
+        };
+        let data = error.data.unwrap();
+        assert_eq!(data["code"], "workspace_unavailable");
+        assert_eq!(data["diagnostic"]["code"], "language_server_start_failed");
+        data["retry_after_ms"].as_u64().unwrap()
+    };
+    assert!(retry_after(request().await.unwrap_err()) > 0);
+    std::fs::remove_file(failure).unwrap();
+    let delay = retry_after(request().await.unwrap_err());
+    let failed = status().await.unwrap();
+    let server = |status: &Value, id: &str, state: &str| {
+        assert!(
+            status["workspaces"][0]["servers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|server| { server["server"] == id && server["state"] == state }),
+            "{status}"
+        );
+    };
+    server(&failed, "typescriptreact", "failed");
+    server(&failed, "typescript", "not_started");
+
+    let recovered = tokio::time::timeout(Duration::from_secs(15), async {
+        let mut delay = delay;
+        loop {
+            tokio::time::sleep(Duration::from_millis(delay + 1)).await;
+            match request().await {
+                Ok(result) => break result,
+                Err(error) => delay = retry_after(error),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(recovered.to_string().contains("AUTHORED MAIN"));
+    let ready = status().await.unwrap();
+    server(&ready, "typescriptreact", "ready");
+    server(&ready, "typescript", "not_started");
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
 }
 
 /// A catalog/status request must not start LSP, and identical relative paths must use their own worktree cwd.

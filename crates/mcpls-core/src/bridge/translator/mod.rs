@@ -567,18 +567,34 @@ impl Translator {
             .collect()
     }
 
-    /// Uses the settled route first; a lost route can still demand its
-    /// applicable configured provider through dispatcher retry/backoff.
+    /// For each candidate language, prefer the settled route and retry a
+    /// configured route that failed to start before trying the next language.
     pub(crate) fn dispatcher_demand_route(
         &self,
         language: Option<&LanguageId>,
         tool: ToolKind,
     ) -> Option<ServerId> {
-        let resolve = |router: &ToolRouter| match language {
-            Some(language) => Self::dispatcher_document_route(router, language, tool),
-            None => router.resolve_any(tool).ok().cloned(),
-        };
-        resolve(&self.router_snapshot()).or_else(|| resolve(&self.configured_router))
+        let router = self.router_snapshot();
+        language
+            .map_or_else(
+                || {
+                    router
+                        .resolve_any(tool)
+                        .or_else(|_| self.configured_router.resolve_any(tool))
+                        .ok()
+                },
+                |language| {
+                    routing::LanguageCandidates::new(language.clone())
+                        .iter()
+                        .find_map(|candidate| {
+                            let language = candidate.as_str();
+                            router
+                                .resolve(language, tool)
+                                .or_else(|| self.configured_router.resolve(language, tool))
+                        })
+                },
+            )
+            .cloned()
     }
 
     /// Registers the server in one step, then re-derives routes.
