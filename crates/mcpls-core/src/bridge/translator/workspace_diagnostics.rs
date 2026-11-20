@@ -26,6 +26,52 @@ enum Status {
     Failed,
 }
 
+#[derive(Clone, Copy, JsonSchema, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum FailureReason {
+    Timeout,
+    ProviderError,
+    ProviderUnavailable,
+    Unknown,
+}
+
+impl From<Error> for FailureReason {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Timeout(_) => Self::Timeout,
+            Error::LspServerError(_) => Self::ProviderError,
+            Error::ServerTerminated => Self::ProviderUnavailable,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[derive(JsonSchema, Serialize)]
+struct Failure {
+    reason: FailureReason,
+    retryable: bool,
+    next_action: &'static str,
+}
+
+impl Failure {
+    const fn new(reason: FailureReason) -> Self {
+        let next_action = match reason {
+            FailureReason::Timeout => "Retry the workspace diagnostic pull.",
+            FailureReason::ProviderError | FailureReason::Unknown => {
+                "Inspect the provider logs before retrying the workspace diagnostic pull."
+            }
+            FailureReason::ProviderUnavailable => {
+                "Check workspace status and provider logs before retrying the workspace diagnostic pull."
+            }
+        };
+        Self {
+            reason,
+            retryable: matches!(reason, FailureReason::Timeout),
+            next_action,
+        }
+    }
+}
+
 #[derive(JsonSchema, Serialize)]
 struct WorkspacePosition {
     line: u32,
@@ -102,7 +148,16 @@ pub struct WorkspaceDiagnosticsReport {
     truncated: bool,
     diagnostics: Vec<WorkspaceDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<Failure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     position_encoding: Option<String>,
+}
+
+impl WorkspaceDiagnosticsReport {
+    fn failed(mut self, reason: FailureReason) -> Result<Option<Self>> {
+        self.failure = Some(Failure::new(reason));
+        Ok((serde_json::to_vec(&self)?.len() <= MAX_BYTES).then_some(self))
+    }
 }
 
 impl Translator {
@@ -113,12 +168,14 @@ impl Translator {
     pub(crate) async fn workspace_diagnostics(
         &self,
         server: ServerId,
+        directory: Option<&WorkspacePath>,
     ) -> Result<Option<WorkspaceDiagnosticsReport>> {
         let mut report = WorkspaceDiagnosticsReport {
             server,
             status: Status::Failed,
             truncated: false,
             diagnostics: Vec::new(),
+            failure: None,
             position_encoding: None,
         };
         if self.workspace_roots.is_empty() || serde_json::to_vec(&report)?.len() > MAX_BYTES {
@@ -132,10 +189,12 @@ impl Translator {
                 });
             }
             let Some(server) = servers.server_mut(&report.server) else {
-                return Ok(Some(report));
+                return report.failed(FailureReason::ProviderUnavailable);
             };
-            if server.is_dead().unwrap_or(true) {
-                return Ok(Some(report));
+            match server.is_dead() {
+                Ok(true) => return report.failed(FailureReason::ProviderUnavailable),
+                Err(_) => return report.failed(FailureReason::Unknown),
+                Ok(false) => (),
             }
             let Some(options) =
                 workspace_options(server.capabilities().diagnostic_provider.as_ref())
@@ -152,7 +211,7 @@ impl Translator {
             connection
         };
         let redactions = self.server_text_redactions();
-        let Ok(response) = client
+        let response = match client
             .request_typed_classified::<WorkspaceDiagnosticRequest>(
                 WorkspaceDiagnosticParams {
                     identifier,
@@ -161,13 +220,14 @@ impl Translator {
                 client.request_timeout(),
             )
             .await
-        else {
-            return Ok(Some(report));
+        {
+            Ok(response) => response,
+            Err(error) => return report.failed(error.surface().into()),
         };
 
         report.status = Status::Complete;
         report.position_encoding = Some(encoding);
-        self.collect_workspace_diagnostics(report, response, &redactions)
+        self.collect_workspace_diagnostics(report, response, &redactions, directory)
             .await
     }
 
@@ -176,6 +236,7 @@ impl Translator {
         mut report: WorkspaceDiagnosticsReport,
         response: WorkspaceDiagnosticReport,
         redactions: &Redactions,
+        directory: Option<&WorkspacePath>,
     ) -> Result<Option<WorkspaceDiagnosticsReport>> {
         // The complete envelope is the largest successful envelope.
         // Every retained item adds its JSON bytes and at most one comma.
@@ -198,6 +259,9 @@ impl Translator {
             let Some(path) = self.workspace_diagnostic_path(&uri).await else {
                 continue;
             };
+            if directory.is_some_and(|directory| !path.as_path().starts_with(directory.as_path())) {
+                continue;
+            }
             let (Some(items), Some(path)) = (items, path.as_path().to_str()) else {
                 // An unchanged report has no previous result in a fresh pull.
                 report.status = Status::Partial;

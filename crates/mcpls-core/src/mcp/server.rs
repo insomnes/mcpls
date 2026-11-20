@@ -1394,12 +1394,15 @@ impl McplsServer {
 
     /// Pull diagnostics for one workspace provider.
     #[tool(
-        description = "Pull fresh diagnostics from one configured workspace server without opening documents. Dispatcher mode requires workspace_path. Results use zero-based LSP ranges in position_encoding. Complete covers the provider's report under its current settings. Partial indicates incomplete results, including truncation at 256 diagnostics or 131072 JSON bytes.",
+        description = "Pull fresh diagnostics from one configured workspace server without opening documents. Dispatcher mode requires workspace_path. Optional directory_path filters results before the limits of 256 diagnostics and 131072 JSON bytes. Results use zero-based LSP ranges in position_encoding. Failed reports include a reason and next action.",
         title = "Workspace Diagnostics"
     )]
     async fn get_workspace_diagnostics(
         &self,
-        Parameters(WorkspaceDiagnosticsParams { server }): Parameters<WorkspaceDiagnosticsParams>,
+        Parameters(WorkspaceDiagnosticsParams {
+            server,
+            directory_path,
+        }): Parameters<WorkspaceDiagnosticsParams>,
     ) -> Result<Json<crate::bridge::WorkspaceDiagnosticsReport>, McpError> {
         if !self
             .context
@@ -1412,9 +1415,36 @@ impl McplsServer {
             ));
         }
         usage::observe_runtime(&self.context.workspace_roots);
+        let directory = if let Some(path) = directory_path {
+            let invalid = || {
+                McpError::invalid_params(
+                    "directory_path must be an absolute path to an existing directory in the selected workspace",
+                    None,
+                )
+            };
+            if !path.is_absolute() {
+                return Err(invalid());
+            }
+            let path = parse_client_path(path)?;
+            let canonical = self
+                .context
+                .translator
+                .validate_path(&path)
+                .await
+                .map_err(|_| invalid())?;
+            if !tokio::fs::symlink_metadata(canonical.as_path())
+                .await
+                .is_ok_and(|metadata| metadata.is_dir())
+            {
+                return Err(invalid());
+            }
+            Some(canonical)
+        } else {
+            None
+        };
         self.context
             .translator
-            .workspace_diagnostics(server)
+            .workspace_diagnostics(server, directory.as_ref())
             .await
             .map_err(|error| self.render_error(error))?
             .map(Json)
@@ -9373,7 +9403,14 @@ sleep 0.3
         let response = tools_call_over_the_wire(failed.server, call()).await;
         assert_eq!(
             response["result"]["structuredContent"],
-            serde_json::json!({"server":"rust","status":"failed","truncated":false,"diagnostics":[]})
+            serde_json::json!({
+                "server":"rust","status":"failed","truncated":false,"diagnostics":[],
+                "failure": {
+                    "reason": "provider_unavailable",
+                    "retryable": false,
+                    "next_action": "Check workspace status and provider logs before retrying the workspace diagnostic pull."
+                }
+            })
         );
     }
 
@@ -10080,6 +10117,7 @@ sleep 0.3
             McpTool::GetWorkspaceDiagnostics => server
                 .get_workspace_diagnostics(Parameters(WorkspaceDiagnosticsParams {
                     server: crate::config::ServerId::from_static("rust"),
+                    directory_path: None,
                 }))
                 .await
                 .map(|_| ()),

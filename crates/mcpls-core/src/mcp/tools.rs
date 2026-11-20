@@ -897,6 +897,8 @@ const fn default_insert_spaces() -> bool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceDiagnosticsParams {
+    /// Absolute path to an existing directory in the selected workspace.
+    pub directory_path: Option<PathBuf>,
     /// Configured server name, or its language ID when unnamed.
     pub server: crate::config::ServerId,
 }

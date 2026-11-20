@@ -40,10 +40,10 @@ fn workspace_diagnostics_server(
 ) -> Result<crate::config::ServerId, McpError> {
     if arguments
         .keys()
-        .any(|key| !matches!(key.as_str(), "server" | "workspace_path"))
+        .any(|key| !matches!(key.as_str(), "server" | "workspace_path" | "directory_path"))
     {
         return Err(McpError::invalid_params(
-            "workspace diagnostics accepts only server and workspace_path",
+            "workspace diagnostics accepts only server, workspace_path, and directory_path",
             None,
         ));
     }
@@ -263,6 +263,15 @@ impl McplsServer {
         }
         if name == "get_workspace_diagnostics" {
             workspace_diagnostics_server(arguments)?;
+            if arguments
+                .get("directory_path")
+                .is_some_and(|value| !value.is_null() && !value.is_string())
+            {
+                return Err(McpError::invalid_params(
+                    "directory_path must be an absolute path string",
+                    None,
+                ));
+            }
         }
         if name == "get_references"
             && arguments.get("mode").and_then(Value::as_str) == Some("files")

@@ -9399,7 +9399,7 @@
   {
     "name": "get_workspace_diagnostics",
     "title": "Workspace Diagnostics",
-    "description": "Pull fresh diagnostics from one configured workspace server without opening documents. Dispatcher mode requires workspace_path. Results use zero-based LSP ranges in position_encoding. Complete covers the provider's report under its current settings. Partial indicates incomplete results, including truncation at 256 diagnostics or 131072 JSON bytes.",
+    "description": "Pull fresh diagnostics from one configured workspace server without opening documents. Dispatcher mode requires workspace_path. Optional directory_path filters results before the limits of 256 diagnostics and 131072 JSON bytes. Results use zero-based LSP ranges in position_encoding. Failed reports include a reason and next action.",
     "inputSchema": {
       "$defs": {
         "ServerId": {
@@ -9410,6 +9410,13 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
+        "directory_path": {
+          "description": "Absolute path to an existing directory in the selected workspace.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "server": {
           "$ref": "#/$defs/ServerId",
           "description": "Configured server name, or its language ID when unnamed."
@@ -9435,6 +9442,34 @@
               "type": "string"
             }
           ]
+        },
+        "Failure": {
+          "properties": {
+            "next_action": {
+              "type": "string"
+            },
+            "reason": {
+              "$ref": "#/$defs/FailureReason"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "reason",
+            "retryable",
+            "next_action"
+          ],
+          "type": "object"
+        },
+        "FailureReason": {
+          "enum": [
+            "timeout",
+            "provider_error",
+            "provider_unavailable",
+            "unknown"
+          ],
+          "type": "string"
         },
         "ServerId": {
           "description": "Unique identity of a configured LSP server within a workspace.",
@@ -9528,6 +9563,16 @@
             "$ref": "#/$defs/WorkspaceDiagnostic"
           },
           "type": "array"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "position_encoding": {
           "type": [

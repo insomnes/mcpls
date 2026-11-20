@@ -115,12 +115,19 @@ server name, or its language ID if the server has no name. The call does not
 open documents or use the document diagnostic cache.
 
 ```json
-{ "server": "ty", "workspace_path": "/work/app" }
+{ "server": "ty", "workspace_path": "/work/app", "directory_path": "/work/app/src" }
 ```
 
 Dispatcher mode requires an absolute, approved `workspace_path`. In standalone
 mode the call uses the configured roots. You can omit `workspace_path` in that
 mode or supply an existing directory within those roots.
+
+Omit `directory_path` or pass `null` to return results from all authorized
+files in the provider's report. Supply an absolute path to an existing directory
+inside the selected workspace to keep only diagnostics for files in that
+directory and its descendants. mcpls resolves symlinks and checks containment
+before sending the pull. The directory filter applies before the output limits.
+The provider still receives a workspace-wide request.
 
 ```json
 {
@@ -130,7 +137,7 @@ mode or supply an existing directory within those roots.
   "position_encoding": "utf-8",
   "diagnostics": [
     {
-      "file_path": "/work/app/bad.py",
+      "file_path": "/work/app/src/bad.py",
       "message": "Object of type `Literal[1]` is not assignable to `str`",
       "range": {
         "start": { "line": 0, "character": 11 },
@@ -150,15 +157,27 @@ and omits related locations and opaque diagnostic data.
 
 | Status | Meaning |
 | --- | --- |
-| `complete` | The provider supplied a complete report for its current settings. An empty array describes that report only. |
-| `partial` | Some diagnostic information was unavailable. `truncated: true` indicates that output limits omitted diagnostics. |
+| `complete` | The report is complete within the selected scope and the provider's current settings. An empty array describes that report only. |
+| `partial` | Some diagnostic information in scope was unavailable. `truncated: true` indicates that output limits omitted diagnostics. |
 | `unsupported` | The live provider lacks the workspace diagnostic capability. |
-| `failed` | The provider was unavailable or the request produced no usable report. Failures can also return an MCP error. |
+| `failed` | The provider was unavailable or the request produced no usable report. Read `failure` before retrying. |
+
+Only `failed` reports include `failure`. They have empty `diagnostics` and
+`truncated: false`. The `failure` object has a `reason`, a `retryable` flag, and
+fixed `next_action` guidance. Provider error messages and data stay in the provider
+handling path and do not appear in the result.
+
+| Reason | Retryable | Next action |
+| --- | --- | --- |
+| `timeout` | Yes | Retry the pull. The client reached its configured request deadline. |
+| `provider_error` | No | Inspect the provider logs for the explicit LSP error before retrying. |
+| `provider_unavailable` | No | Check workspace status and provider logs before retrying. The provider had no live connection or the connection closed. |
+| `unknown` | No | Inspect the provider logs before retrying. This includes replies that mcpls cannot decode. |
 
 The structured response retains at most 256 diagnostics and 131072 compact
 UTF-8 JSON bytes. A diagnostic that exceeds the remaining byte budget is omitted.
-In standalone mode, retry if the provider is still initializing
-(`-32051`, `ServerInitializing`).
+Workspace-selection and input errors still return MCP errors. In standalone
+mode, retry if the provider is still initializing (`-32051`, `ServerInitializing`).
 
 For ty 0.0.106, set its initialization option to enable workspace analysis:
 
