@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Update `url` to 2.5.9 for RUSTSEC-2026-0592. Add a scoped `cargo deny`
+  exception for the `chrono` maintenance advisory RUSTSEC-2026-0543.
+- Fix the Linux forced-kill process-tree test race by waiting for the child
+  to leave the process group before testing cleanup.
 - Add opt-in `include_related` to single-file and batch `get_diagnostics`
   for provider messages and in-workspace navigation locations.
 
