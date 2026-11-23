@@ -1030,6 +1030,10 @@ pub struct DocumentOutlineResult {
     pub truncated: bool,
     /// Next offset, or null when complete.
     pub next_offset: Option<usize>,
+    /// Opaque source revision to reuse with the next offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub source_revision: Option<String>,
     /// Set when returned character offsets are inexact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "PositionDegradation")]

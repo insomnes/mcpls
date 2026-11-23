@@ -262,6 +262,7 @@ impl RestartFailure {
             | Error::SymbolSourceRequiresLocations
             | Error::UnsupportedSymbolReference
             | Error::InvalidToolLimit { .. }
+            | Error::StaleOutlineContinuation
             | Error::InvalidReferencePathFilter
             | Error::InvalidHierarchyPreparation
             | Error::CallGraphRequestLimit => Self::InitializeFailed { message },

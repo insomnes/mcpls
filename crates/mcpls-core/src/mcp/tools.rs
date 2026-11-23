@@ -862,6 +862,10 @@ pub struct DocumentOutlineParams {
     /// Offset after filtering.
     #[serde(default)]
     pub offset: usize,
+    /// Required when offset > 0.
+    #[serde(default)]
+    #[schemars(with = "String")]
+    pub source_revision: Option<String>,
     /// Page size, 1 through 200 (default 100).
     #[serde(default = "default_max_results")]
     #[schemars(range(min = 1, max = 200))]

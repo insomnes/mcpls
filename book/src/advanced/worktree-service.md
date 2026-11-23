@@ -218,7 +218,10 @@ Identity replacement, removal, movement, profile changes, and eviction invalidat
 
 Diagnostic resource reads and subscriptions select through the decoded absolute file path in `lsp-diagnostics:///...`. A successful live subscription pins its selected runtime. Re-subscribe is idempotent. Unsubscribe, session closure, or invalidation releases pins. Failed or canceled subscriptions leave no new pin. Subscriptions never transfer to a replacement generation. Resource listing can include known open documents across runtimes and does not grant source access.
 
-Keep `runtime_generation` from the first `get_document_outline` page. Include it when `offset` is greater than zero. Restart pagination after document changes. A mismatching or missing generation returns `stale_continuation` instead of paging a replacement.
+For each positive `get_document_outline` offset, copy both `source_revision` and
+`runtime_generation` from the preceding page. Keep the same file and filters.
+Missing or mismatching fields return `stale_continuation`. Restart at offset zero
+and omit the old continuation fields. See [outline paging](../tools/code-intelligence.md#get_document_outline).
 
 Hierarchy items carry opaque `dispatcher_context`. Reuse the complete item unchanged for item-based call/type traversal. Missing, modified, mismatched, or stale context is rejected before forwarding opaque data. Server restart invalidates items from that server incarnation. Resource-list cursors are also bound to their included runtime generations.
 

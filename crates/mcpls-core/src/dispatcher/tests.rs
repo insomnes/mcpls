@@ -558,14 +558,20 @@ async fn profile_reload_retires_continuations() {
     )
     .await
     .unwrap();
-    let generation = first["runtime_generation"].clone();
-    let second=call(&client,"get_document_outline",json!({"file_path":fixture.main.join("file.py"),"limit":1,"offset":1,"runtime_generation":generation})).await.unwrap();
-    assert!(second.to_string().contains("symbol1"));
+    let generation = &first["runtime_generation"];
+    let continuation = json!({
+        "file_path": fixture.main.join("file.py"), "limit": 1, "offset": first["next_offset"],
+        "source_revision": first["source_revision"], "runtime_generation": generation,
+    });
+    let second = call(&client, "get_document_outline", continuation.clone())
+        .await
+        .unwrap();
+    assert_eq!(second["symbols"][0]["name_path"], json!(["symbol1"]));
     error_code(
         call(
             &client,
             "get_document_outline",
-            json!({"file_path":fixture.main.join("file.py"),"offset":1}),
+            json!({"file_path":fixture.main.join("file.py"),"offset":1,"source_revision":first["source_revision"]}),
         )
         .await
         .unwrap_err(),
@@ -577,7 +583,12 @@ async fn profile_reload_retires_continuations() {
         format!("{profile}\n# changed service profile\n"),
     )
     .unwrap();
-    error_code(call(&client,"get_document_outline",json!({"file_path":fixture.main.join("file.py"),"offset":1,"runtime_generation":generation})).await.unwrap_err(),"stale_continuation");
+    error_code(
+        call(&client, "get_document_outline", continuation)
+            .await
+            .unwrap_err(),
+        "stale_continuation",
+    );
     assert_eq!(
         fixture
             .events()
@@ -594,7 +605,85 @@ async fn profile_reload_retires_continuations() {
     )
     .await
     .unwrap();
-    assert_ne!(fresh["runtime_generation"], generation);
+    assert_ne!(&fresh["runtime_generation"], generation);
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
+/// Outline protection must detect edits that keep the exact settled mtime and size.
+#[tokio::test]
+async fn outline_continuation_rejects_same_size_edit_with_preserved_mtime() {
+    let fixture = Fixture::new(4);
+    let file_path = fixture.main.join("file.py");
+    let modified = std::time::SystemTime::now() - Duration::from_secs(10);
+    let set_modified = || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    set_modified();
+    let metadata = std::fs::metadata(&file_path).unwrap();
+
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let first_args = json!({"file_path": file_path, "kind_filter": "function", "limit": 1});
+    let first = call(&client, "get_document_outline", first_args.clone())
+        .await
+        .unwrap();
+    assert!(first["truncated"].as_bool().unwrap());
+    assert!(first["source_revision"].is_string());
+    let mut continuation = first_args.clone();
+    continuation["offset"] = first["next_offset"].clone();
+    continuation["runtime_generation"] = first["runtime_generation"].clone();
+    let assert_stale = |error| {
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("expected stale outline continuation, got {error:?}");
+        };
+        assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+        assert_eq!(error.data.unwrap()["code"], "stale_continuation");
+        assert!(error.message.contains("offset zero"));
+    };
+    assert_stale(
+        call(&client, "get_document_outline", continuation.clone())
+            .await
+            .unwrap_err(),
+    );
+
+    continuation["source_revision"] = first["source_revision"].clone();
+    let second = call(&client, "get_document_outline", continuation.clone())
+        .await
+        .unwrap();
+    assert_eq!(second["symbols"][0]["name_path"], json!(["symbol1"]));
+    assert_eq!(second["source_revision"], first["source_revision"]);
+    continuation["offset"] = second["next_offset"].clone();
+    continuation["source_revision"] = second["source_revision"].clone();
+    let last = call(&client, "get_document_outline", continuation.clone())
+        .await
+        .unwrap();
+    assert_eq!(last["symbols"][0]["name_path"], json!(["symbol2"]));
+    assert_eq!(last["truncated"], false);
+
+    std::fs::write(&file_path, "x = 2\n").unwrap();
+    set_modified();
+    let changed = std::fs::metadata(&file_path).unwrap();
+    assert_eq!(changed.len(), metadata.len());
+    assert_eq!(changed.modified().unwrap(), metadata.modified().unwrap());
+    assert_stale(
+        call(&client, "get_document_outline", continuation)
+            .await
+            .unwrap_err(),
+    );
+
+    let fresh = call(&client, "get_document_outline", first_args)
+        .await
+        .unwrap();
+    assert_eq!(fresh["runtime_generation"], first["runtime_generation"]);
+    assert_eq!(fresh["symbols"], first["symbols"]);
+    assert_ne!(fresh["source_revision"], first["source_revision"]);
     dispatcher.shutdown().await;
     client.cancel().await.unwrap();
     task.await.unwrap();
@@ -2009,7 +2098,7 @@ async fn automatic_markerless_demand_and_transient_status() {
             .to_string()
             .contains("PLAIN SCRIPT")
     );
-    error_code(call(&client, "get_document_outline", json!({"file_path":script.join("file.py"),"limit":1,"offset":1,"runtime_generation":generation})).await.unwrap_err(), "stale_continuation");
+    error_code(call(&client, "get_document_outline", json!({"file_path":script.join("file.py"),"limit":1,"offset":1,"runtime_generation":generation,"source_revision":outline["source_revision"]})).await.unwrap_err(), "stale_continuation");
     dispatcher.shutdown().await;
     reconciler.await.unwrap();
     client.cancel().await.unwrap();

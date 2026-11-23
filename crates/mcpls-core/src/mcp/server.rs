@@ -370,7 +370,11 @@ pub struct McplsServer {
 fn map_bridge_error(e: crate::error::Error) -> McpError {
     let message = crate::error::ErrorChain(&e).to_string();
     match e.mcp_error_kind() {
-        crate::error::McpErrorKind::InvalidParams => McpError::invalid_params(message, None),
+        crate::error::McpErrorKind::InvalidParams => {
+            let data = matches!(e, crate::error::Error::StaleOutlineContinuation)
+                .then(|| serde_json::json!({"code": "stale_continuation", "retryable": false}));
+            McpError::invalid_params(message, data)
+        }
         crate::error::McpErrorKind::InvalidPosition(raw) => {
             error_with_data(ErrorCode::INVALID_PARAMS, message, &raw)
         }
@@ -1671,7 +1675,7 @@ impl McplsServer {
 
     /// Return compact document navigation.
     #[tool(
-        description = concat!("Compact symbol page in server order. include_targets:true adds portable targets or unavailable reasons; default false. Restart pagination after edits. Flat positions are approximate. `truncated` means more matches remain; limits do not bound the LSP response. ", positions_note_response!()),
+        description = "Server-order symbols. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
         title = "Document Outline"
     )]
     async fn get_document_outline(
@@ -1683,6 +1687,7 @@ impl McplsServer {
             kind_filter,
             offset,
             limit,
+            source_revision,
         }): Parameters<DocumentOutlineParams>,
     ) -> Result<Json<DocumentOutlineResult>, McpError> {
         if !file_path.is_absolute() {
@@ -1692,7 +1697,14 @@ impl McplsServer {
         let kind_filter = parse_kind_filter(kind_filter, KindFilterField::KindFilter)?;
         let translator = &self.context.translator;
         let mut result = translator
-            .handle_document_outline(file_path.clone(), query, kind_filter, offset, limit)
+            .handle_document_outline(
+                file_path.clone(),
+                query,
+                kind_filter,
+                offset,
+                limit,
+                source_revision.as_deref(),
+            )
             .await
             .map_err(|error| self.render_error(error))?;
         if include_targets {
@@ -7250,6 +7262,70 @@ sleep 0.3
         request_over_the_wire(server, "tools/call", params).await.0
     }
 
+    #[tokio::test]
+    async fn outline_continuation_on_single_workspace_connection() {
+        use serde_json::json;
+
+        use crate::test_lsp::{read_framed_message, write_response};
+
+        let mut fixture = support_fixture(
+            vec![(
+                "rust",
+                "rust",
+                lsp_types::ServerCapabilities {
+                    document_symbol_provider: Some(lsp_types::DocumentSymbolProvider::Bool(true)),
+                    ..Default::default()
+                },
+            )],
+            McpConfig::default(),
+        );
+        let mut fake = fixture.fake_servers.pop().unwrap();
+        let responder = tokio::spawn(async move {
+            let mut wire = tokio::io::BufReader::new(&mut fake.write_stdout);
+            let range = json!({"start":{"line":0,"character":0},"end":{"line":0,"character":1}});
+            let symbols = json!([
+                {"name":"alpha", "kind":12, "range":range, "selectionRange":range},
+                {"name":"beta", "kind":12, "range":range, "selectionRange":range}
+            ]);
+            loop {
+                let request = read_framed_message(&mut wire).await;
+                if request["method"] == "textDocument/documentSymbol" {
+                    write_response(&mut fake.read_half_stdin, &request["id"], symbols.clone())
+                        .await;
+                }
+            }
+        });
+        let outline = |arguments| {
+            tools_call_over_the_wire(
+                fixture.server.for_new_session(),
+                json!({"name":"get_document_outline", "arguments":arguments}),
+            )
+        };
+        let first = outline(json!({"file_path":fixture.file,"limit":1})).await;
+        let page = &first["result"]["structuredContent"];
+        assert_eq!(page["symbols"][0]["name_path"], json!(["alpha"]));
+        assert!(page["source_revision"].is_string());
+        assert!(page.get("runtime_generation").is_none());
+        let args = json!({"file_path":fixture.file,"limit":1,"offset":page["next_offset"],"source_revision":page["source_revision"]});
+        let second = outline(args.clone()).await;
+        assert_eq!(
+            second["result"]["structuredContent"]["symbols"][0]["name_path"],
+            json!(["beta"])
+        );
+
+        std::fs::write(&fixture.file, "fn main() { init(); }").unwrap();
+        let stale = outline(args).await;
+        assert_eq!(stale["error"]["code"], -32602);
+        assert_eq!(stale["error"]["data"]["code"], "stale_continuation");
+        assert!(
+            stale["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("offset zero")
+        );
+        responder.abort();
+    }
+
     /// As [`tools_call_over_the_wire`] for any `method`; also returns the
     /// byte length of the response line.
     async fn request_over_the_wire(
@@ -10269,6 +10345,7 @@ sleep 0.3
                     kind_filter: None,
                     offset: 0,
                     limit: 100,
+                    source_revision: None,
                 }))
                 .await
                 .map(|_| ()),

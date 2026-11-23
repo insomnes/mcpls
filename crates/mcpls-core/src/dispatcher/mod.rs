@@ -116,6 +116,12 @@ impl DispatchError {
             "continuation does not belong to a live runtime and server incarnation",
         )
     }
+    pub(crate) fn stale_outline_generation() -> Self {
+        Self::new(
+            "stale_continuation",
+            "Missing or stale runtime_generation. Restart outline pagination at offset zero (offset: 0).",
+        )
+    }
     pub(crate) fn wire(self) -> McpError {
         let (number, retryable) = match self.code {
             "workspace_capacity" => (-32055, true),

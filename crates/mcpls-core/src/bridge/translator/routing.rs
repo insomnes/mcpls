@@ -36,6 +36,7 @@ pub(super) struct PreparedDocument {
     client: LspClient,
     uri: lsp_types::Uri,
     path: PathBuf,
+    source_revision: Option<String>,
     _in_flight: InFlightGuard,
 }
 
@@ -54,6 +55,10 @@ impl PreparedDocument {
 
     pub(super) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) fn take_source_revision(&mut self) -> Option<String> {
+        self.source_revision.take()
     }
 }
 
@@ -1090,6 +1095,30 @@ impl Translator {
         validated_path: &WorkspacePath,
         access: Access,
     ) -> Result<PreparedDocument> {
+        self.open_prepared_with_source_observation(server_id, client, validated_path, access, false)
+            .await
+    }
+
+    pub(super) async fn prepare_outline_document(
+        &self,
+        file_path: &ClientPath,
+    ) -> Result<PreparedDocument> {
+        let gate = IndexingGate::FileLocal(FileLocalCapability::DocumentSymbols);
+        let (server_id, client, path) = self
+            .resolve_validated_client_for_file(file_path, gate.capability().tool_kind())
+            .await?;
+        self.finish_prepare_gated_document(server_id, client, path, gate, true)
+            .await
+    }
+
+    async fn open_prepared_with_source_observation(
+        &self,
+        server_id: ServerId,
+        client: LspClient,
+        validated_path: &WorkspacePath,
+        access: Access,
+        observe_source: bool,
+    ) -> Result<PreparedDocument> {
         let in_flight = self
             .document_tracker
             .mark_in_flight(validated_path.as_path());
@@ -1099,23 +1128,31 @@ impl Translator {
         // a *different*, unrelated document and queued its `didClose` --
         // returning early via `?` before this would lose that queued close,
         // leaving the tracker desynced from that server (#495 S5).
-        let result = self
-            .document_tracker
-            .ensure_open(OpenRequest::new(
-                validated_path,
-                &self.workspace_roots,
-                &server_id,
-                &client,
-                access,
-            ))
-            .await;
+        let request = OpenRequest::new(
+            validated_path,
+            &self.workspace_roots,
+            &server_id,
+            &client,
+            access,
+        );
+        let result = if observe_source {
+            self.document_tracker
+                .ensure_open_with_source_revision(request)
+                .await
+        } else {
+            self.document_tracker
+                .ensure_open(request)
+                .await
+                .map(|uri| (uri, None))
+        };
         self.flush_pending_closes().await;
-        let uri = result?;
+        let (uri, source_revision) = result?;
         Ok(PreparedDocument {
             server_id,
             client,
             uri,
             path: validated_path.as_path().to_path_buf(),
+            source_revision,
             _in_flight: in_flight,
         })
     }
@@ -1177,7 +1214,7 @@ impl Translator {
         let (server_id, client, validated_path) = self
             .resolve_validated_client_for_file(file_path, indexing_gate.capability().tool_kind())
             .await?;
-        self.finish_prepare_gated_document(server_id, client, validated_path, indexing_gate)
+        self.finish_prepare_gated_document(server_id, client, validated_path, indexing_gate, false)
             .await
     }
 
@@ -1218,7 +1255,7 @@ impl Translator {
         let (server_id, client, validated_path) = self
             .resolve_validated_client_for_path(path, indexing_gate.capability().tool_kind())
             .await?;
-        self.finish_prepare_gated_document(server_id, client, validated_path, indexing_gate)
+        self.finish_prepare_gated_document(server_id, client, validated_path, indexing_gate, false)
             .await
     }
 
@@ -1273,6 +1310,7 @@ impl Translator {
                 &validated_path,
                 capability,
                 IndexingWait::Skip,
+                false,
             )
             .await?;
         self.require_lines_in_document(&doc, positions)?;
@@ -1306,6 +1344,7 @@ impl Translator {
         client: LspClient,
         validated_path: WorkspacePath,
         indexing_gate: IndexingGate,
+        observe_source: bool,
     ) -> Result<PreparedDocument> {
         let wait = match indexing_gate {
             IndexingGate::Required(_) => IndexingWait::Wait,
@@ -1317,6 +1356,7 @@ impl Translator {
             &validated_path,
             indexing_gate.capability(),
             wait,
+            observe_source,
         )
         .await
     }
@@ -1330,13 +1370,20 @@ impl Translator {
         validated_path: &WorkspacePath,
         capability: Capability,
         wait: IndexingWait,
+        observe_source: bool,
     ) -> Result<PreparedDocument> {
         self.require_capability(&server_id, capability)?;
         if wait == IndexingWait::Wait {
             self.wait_for_indexing_ready(&server_id).await?;
         }
-        self.open_prepared(server_id, client, validated_path, Access::Use)
-            .await
+        self.open_prepared_with_source_observation(
+            server_id,
+            client,
+            validated_path,
+            Access::Use,
+            observe_source,
+        )
+        .await
     }
 
     fn require_lines_in_document(

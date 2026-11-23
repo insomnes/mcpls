@@ -16,6 +16,7 @@ use lsp_types::{
     VersionedTextDocumentIdentifier,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 use tokio::fs;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -1482,15 +1483,34 @@ impl DocumentTracker {
     /// - Resource limits are exceeded
     pub async fn ensure_open(&self, request: OpenRequest<'_>) -> Result<Uri> {
         let _path_guard = self.lock_path(request.path.as_path()).await;
-        self.ensure_open_locked(request).await
+        self.ensure_open_locked(request, false)
+            .await
+            .map(|(uri, _)| uri)
     }
 
-    async fn ensure_open_locked(&self, request: OpenRequest<'_>) -> Result<Uri> {
+    /// Synchronize from freshly read bytes and identify the observed source.
+    pub(crate) async fn ensure_open_with_source_revision(
+        &self,
+        request: OpenRequest<'_>,
+    ) -> Result<(Uri, Option<String>)> {
+        let _path_guard = self.lock_path(request.path.as_path()).await;
+        self.ensure_open_locked(request, true).await
+    }
+
+    async fn ensure_open_locked(
+        &self,
+        request: OpenRequest<'_>,
+        observe_source: bool,
+    ) -> Result<(Uri, Option<String>)> {
         let path = request.path.as_path();
         let generation = self.generation(request.server);
-        let decision = self.disk_phase(request.gate(), request.access).await?;
-        self.sync_phase(path, request.server, request.client, decision, generation)
-            .await
+        let (decision, source_revision) = self
+            .disk_phase(request.gate(), request.access, observe_source)
+            .await?;
+        let uri = self
+            .sync_phase(path, request.server, request.client, decision, generation)
+            .await?;
+        Ok((uri, source_revision))
     }
 
     /// Refresh a tracked document and pin its observed version for a follow-up request.
@@ -1505,7 +1525,7 @@ impl DocumentTracker {
         if self.sweep_state(path, request.server) != Some(expected) {
             return Ok(None);
         }
-        self.ensure_open_locked(request).await?;
+        self.ensure_open_locked(request, false).await?;
         Ok((self.sweep_state(path, request.server) == Some(expected)).then_some(guard))
     }
 
@@ -1513,13 +1533,18 @@ impl DocumentTracker {
     /// should be at, reading from disk only when necessary. Never sends any
     /// LSP notification and never returns early in a way that would skip the
     /// per-server sync phase -- see `ensure_open`'s docs.
-    async fn disk_phase(&self, gate: OpenGate<'_>, access: Access) -> Result<Decision> {
+    async fn disk_phase(
+        &self,
+        gate: OpenGate<'_>,
+        access: Access,
+        observe_source: bool,
+    ) -> Result<(Decision, Option<String>)> {
         let path = gate.path();
         if !lock_std(&self.documents).contains_key(path) {
             if access == Access::Probe {
                 return Err(Error::DocumentNotFound(path.to_path_buf()));
             }
-            return self.disk_phase_new(gate).await;
+            return self.disk_phase_new(gate, observe_source).await;
         }
 
         let read_at = SystemTime::now();
@@ -1559,11 +1584,13 @@ impl DocumentTracker {
         else {
             return Err(Error::DocumentNotFound(path.to_path_buf()));
         };
-        if fast_path {
-            return Ok(Decision::unchanged(uri, current_version));
+        if fast_path && !observe_source {
+            return Ok((Decision::unchanged(uri, current_version), None));
         }
 
         let (fresh, ..) = self.read_to_string_checked(gate).await?;
+        let source_revision =
+            observe_source.then(|| format!("{:x}", Sha256::digest(fresh.as_bytes())));
         let snap = DiskSync {
             mtime,
             size,
@@ -1580,24 +1607,31 @@ impl DocumentTracker {
 
         if unchanged {
             self.set_disk(path, snap);
-            return Ok(Decision::unchanged(uri, current_version));
+            return Ok((Decision::unchanged(uri, current_version), source_revision));
         }
 
-        Ok(Decision {
+        let decision = Decision {
             uri,
             target_version: current_version.next(),
             fresh_content: Some(DocumentText::build(fresh).await?),
             snap: Some(snap),
-        })
+        };
+        Ok((decision, source_revision))
     }
 
     /// Reads a not-yet-tracked file from disk and opens it in the tracker at
     /// version 1. No server has synced it yet, so the sync phase always
     /// sends `didOpen` regardless of which server calls next.
-    async fn disk_phase_new(&self, gate: OpenGate<'_>) -> Result<Decision> {
+    async fn disk_phase_new(
+        &self,
+        gate: OpenGate<'_>,
+        observe_source: bool,
+    ) -> Result<(Decision, Option<String>)> {
         let path = gate.path();
         let read_at = SystemTime::now();
         let (content, mtime, size) = self.read_to_string_checked(gate).await?;
+        let source_revision =
+            observe_source.then(|| format!("{:x}", Sha256::digest(content.as_bytes())));
 
         let uri = self.open_text(path.to_path_buf(), DocumentText::build(content).await?)?;
         self.set_disk(
@@ -1610,7 +1644,10 @@ impl DocumentTracker {
             },
         );
 
-        Ok(Decision::unchanged(uri, DocumentVersion::FIRST))
+        Ok((
+            Decision::unchanged(uri, DocumentVersion::FIRST),
+            source_revision,
+        ))
     }
 
     /// Opens `path` for reading and verifies, via that same open handle's
@@ -2730,8 +2767,8 @@ mod tests {
         tracker.forget_server(&server);
 
         let (stale_client, _guard) = fake_lsp_client();
-        let decision = tracker
-            .disk_phase(OpenGate::Ungated(&path), Access::Use)
+        let (decision, _) = tracker
+            .disk_phase(OpenGate::Ungated(&path), Access::Use, false)
             .await
             .unwrap();
         tracker
@@ -5721,8 +5758,8 @@ mod tests {
             .unwrap();
 
         let generation = tracker.generation(&server);
-        let decision = tracker
-            .disk_phase(OpenGate::Ungated(&path), Access::Use)
+        let (decision, _) = tracker
+            .disk_phase(OpenGate::Ungated(&path), Access::Use, false)
             .await
             .unwrap();
         {
@@ -5752,8 +5789,8 @@ mod tests {
         );
 
         let generation = tracker.generation(&server);
-        let decision = tracker
-            .disk_phase(OpenGate::Ungated(&path), Access::Use)
+        let (decision, _) = tracker
+            .disk_phase(OpenGate::Ungated(&path), Access::Use, false)
             .await
             .unwrap();
         tracker

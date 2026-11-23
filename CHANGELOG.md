@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Require the returned `source_revision` for positive `get_document_outline`
+  offsets. Restart at offset zero on `stale_continuation` after a source edit.
 - Add opt-in portable targets for callers and callees. Pass a returned
   `symbol_target` to `get_symbol_context` to open the peer's source.
 - Record local aggregate MCP tool usage in SQLite across stdio and HTTP

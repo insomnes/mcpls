@@ -4455,7 +4455,7 @@
   {
     "name": "get_document_outline",
     "title": "Document Outline",
-    "description": "Compact symbol page in server order. include_targets:true adds portable targets or unavailable reasons; default false. Restart pagination after edits. Flat positions are approximate. `truncated` means more matches remain; limits do not bound the LSP response. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
+    "description": "Server-order symbols. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4540,6 +4540,11 @@
           ]
         },
         "runtime_generation": {
+          "type": "string"
+        },
+        "source_revision": {
+          "default": null,
+          "description": "Required when offset > 0.",
           "type": "string"
         }
       },
@@ -4680,6 +4685,9 @@
         },
         "positions_degraded": {
           "$ref": "#/$defs/PositionDegradation"
+        },
+        "source_revision": {
+          "type": "string"
         },
         "symbols": {
           "items": {

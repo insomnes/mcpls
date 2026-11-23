@@ -178,8 +178,8 @@ impl Translator {
 
     /// Return a filtered page of compact document symbols.
     ///
-    /// Pagination is stateless. Restart it after document changes. The limit
-    /// bounds returned entries, not the language server's original response.
+    /// Positive offsets require the source revision returned by the previous page.
+    /// The limit bounds returned entries, not the original LSP response.
     ///
     /// # Errors
     ///
@@ -192,13 +192,21 @@ impl Translator {
         kind_filter: Option<SymbolKindFilter>,
         offset: usize,
         limit: u32,
+        source_revision: Option<&str>,
     ) -> Result<DocumentOutlineResult> {
         let query = query.map(WorkspaceQuery::new).transpose()?;
         if !(1..=200).contains(&limit) {
             return Err(Error::InvalidToolLimit { max: 200 });
         }
-        let FetchedSymbols { doc, ctx, response } =
-            self.request_document_symbols(&file_path).await?;
+        if offset > 0 && source_revision.is_none() {
+            return Err(Error::StaleOutlineContinuation);
+        }
+        let mut doc = self.prepare_outline_document(&file_path).await?;
+        let observed_revision = doc.take_source_revision();
+        if offset > 0 && source_revision != observed_revision.as_deref() {
+            return Err(Error::StaleOutlineContinuation);
+        }
+        let FetchedSymbols { doc, ctx, response } = self.fetch_document_symbols(doc).await?;
         let tree = symbol_tree(response, &ctx, doc.uri()).await;
         let (fidelity, entries) = match tree {
             DocumentSymbolTree::Hierarchical(symbols) => {
@@ -267,6 +275,7 @@ impl Translator {
             fidelity,
             truncated,
             next_offset,
+            source_revision: observed_revision.filter(|_| truncated),
             positions_degraded: ctx.positions_degraded(),
         })
     }
@@ -1093,6 +1102,7 @@ mod tests {
         };
         let (full, ()) = tokio::join!(full_request, full_reply);
         let full_size = serde_json::to_vec(&full.unwrap()).unwrap().len();
+        let mut source_revision = None;
         for (payload, query, offset, limit, paths, fidelity, next) in [
             (
                 nested.clone(),
@@ -1127,6 +1137,15 @@ mod tests {
             ),
             (
                 nested.clone(),
+                Some("child"),
+                99,
+                200,
+                vec![],
+                "hierarchical",
+                None,
+            ),
+            (
+                nested.clone(),
                 Some("Parent"),
                 0,
                 100,
@@ -1134,16 +1153,7 @@ mod tests {
                 "hierarchical",
                 None,
             ),
-            (
-                nested.clone(),
-                Some("Child"),
-                0,
-                100,
-                vec![],
-                "hierarchical",
-                None,
-            ),
-            (nested, None, 99, 200, vec![], "hierarchical", None),
+            (nested, Some("Child"), 0, 100, vec![], "hierarchical", None),
             (
                 flat,
                 None,
@@ -1169,6 +1179,7 @@ mod tests {
                 None,
                 offset,
                 limit,
+                source_revision.as_deref(),
             );
             let reply = async {
                 let request = read_framed_message(&mut wire).await;
@@ -1199,6 +1210,10 @@ mod tests {
             assert_eq!(serde_json::to_value(result.fidelity).unwrap(), fidelity);
             assert_eq!(result.next_offset, next);
             assert_eq!(result.truncated, next.is_some());
+            assert_eq!(result.source_revision.is_some(), result.truncated);
+            if result.truncated {
+                source_revision = result.source_revision;
+            }
             for symbol in result.symbols {
                 assert_eq!(symbol.position.line().get(), 1);
                 assert_eq!(
@@ -1210,7 +1225,7 @@ mod tests {
         for (query, limit) in [(None, 0), (None, 201), (Some("x".repeat(1001)), 100)] {
             assert!(
                 translator
-                    .handle_document_outline(client_path(&path), query, None, 0, limit)
+                    .handle_document_outline(client_path(&path), query, None, 0, limit, None)
                     .await
                     .is_err()
             );

@@ -410,7 +410,9 @@ Continue with [Diagnostics and Formatting](diagnostics.md) to see what the compi
 
 Returns a compact, flat page of navigation entries. Use `get_document_symbols` when you need complete ranges and children.
 
-Arguments: required absolute `file_path`; optional `query`, `kind_filter`, `offset`, `limit`, and `runtime_generation`.
+Pass an absolute `file_path`. Optional arguments include `query`, `kind_filter`,
+`offset`, `limit`, and `include_targets`. Positive offsets require the continuation
+fields below.
 `query` matches a case-sensitive substring of each symbol's own name, up to 1,000 bytes.
 `kind_filter` accepts the existing symbol kind names or numeric LSP kinds.
 `offset` defaults to 0 after filtering. `limit` defaults to 100 and accepts 1 through 200.
@@ -457,13 +459,18 @@ Their `fidelity` is `flat`, and their range-start navigation positions are appro
 Duplicate names remain separate entries. Positions use 1-based lines and UTF-16 characters.
 When `positions_degraded` is present, follow the [position warning](overview.md#reading-results).
 
-Use `next_offset` for the next page when `truncated` is true and further matches
-are needed. Preserve the first page's returned `runtime_generation` and include
-it when `offset` is greater than zero. A missing or mismatching generation can
-return `stale_continuation`. Restart from offset zero after document/runtime
-changes or `stale_continuation`; retain the new first page's generation.
-The limit bounds returned entries; it does not bound the language server's original response.
-This tool returns navigation information and does not apply edits.
+When `truncated` is true and you need more matches, pass the returned `next_offset`
+as `offset`. Use the same file and filters and copy the returned `source_revision`
+unchanged. Include `runtime_generation` when returned by the dispatcher. On a
+single-workspace connection, the source revision is the only required token.
+Each truncated page supplies the fields for the next request.
+
+Missing or mismatching continuation fields return `stale_continuation`. Restart at
+offset zero and omit the old `source_revision` and `runtime_generation`. Existing
+clients must restart pagination and copy the new field for every positive offset.
+The source revision identifies observed file bytes. The language server can update
+its analysis independently, and a concurrent edit can affect an in-flight page.
+The limit bounds returned entries. The language server can return more entries to mcpls.
 
 ## Portable symbol targets
 

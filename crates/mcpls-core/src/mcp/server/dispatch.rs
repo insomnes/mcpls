@@ -500,7 +500,7 @@ impl McplsServer {
                 || arguments.get("offset").and_then(Value::as_u64).unwrap_or(0) > 0
                     && generation.is_none()
             {
-                return Err(DispatchError::stale().wire());
+                return Err(DispatchError::stale_outline_generation().wire());
             }
         }
         if scoped {

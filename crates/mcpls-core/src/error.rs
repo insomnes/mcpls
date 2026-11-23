@@ -972,6 +972,12 @@ pub enum Error {
     #[error("invalid tool parameters: symbol_ref is not supported by this tool")]
     UnsupportedSymbolReference,
 
+    /// An outline continuation has no matching source revision.
+    #[error(
+        "Missing or stale source_revision. Restart outline pagination at offset zero (offset: 0)."
+    )]
+    StaleOutlineContinuation,
+
     /// A numeric limit is outside the range a tool accepts.
     #[error("invalid tool parameters: limit must be between 1 and {max}")]
     InvalidToolLimit {
@@ -1167,6 +1173,7 @@ impl Error {
             | Self::InvalidTextField(_)
             | Self::SymbolSourceRequiresLocations
             | Self::UnsupportedSymbolReference
+            | Self::StaleOutlineContinuation
             | Self::InvalidToolLimit { .. }
             | Self::InvalidReferencePathFilter
             | Self::InvalidHierarchyPreparation
@@ -1348,6 +1355,7 @@ impl Error {
             | Self::InvalidTextField(..)
             | Self::SymbolSourceRequiresLocations
             | Self::UnsupportedSymbolReference
+            | Self::StaleOutlineContinuation
             | Self::InvalidToolLimit { .. }
             | Self::InvalidReferencePathFilter
             | Self::InvalidHierarchyPreparation
