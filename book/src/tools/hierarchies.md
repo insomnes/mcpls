@@ -76,6 +76,7 @@ A degraded response, an unverifiable position, an unauthorized file, or
 exhausted acquisition limits can leave a call without a target. The
 fingerprint checks observed source bytes. If those bytes change, query the calls
 again for a fresh target. To continue the hierarchy, reuse `from` or `to` unchanged.
+In dispatcher mode, a peer file must select the runtime that returned the call.
 
 **Migration:** the standalone MCP `prepare_call_hierarchy` tool was removed intentionally. Replace `prepare_call_hierarchy(target)` followed by a call tool with `get_incoming_calls(target)` or `get_outgoing_calls(target)`. Direct queries prepare internally. Use the item form to choose candidates or follow returned relationships. Internal LSP preparation remains available to bridge clients.
 

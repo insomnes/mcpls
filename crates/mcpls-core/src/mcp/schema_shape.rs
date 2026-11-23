@@ -422,36 +422,52 @@ fn shape_client_contract(tool: &mut Tool) {
         tool.name.as_ref(),
         "get_incoming_calls" | "get_outgoing_calls"
     ) {
-        // Inline only the preparation branch's finite leaves. Expanding every
-        // reference would duplicate unrelated call results and exceed the budget.
-        let definitions = value.get("$defs").cloned().unwrap_or_default();
-        if let Some(preparation) = value.pointer_mut("/$defs/Indexed/anyOf/1") {
-            for name in ["PreparationStatus", "PositionDegradation", "HierarchyItem"] {
-                if let Some(definition) = definitions.get(name) {
-                    inline_leaf_reference(preparation, &format!("#/$defs/{name}"), definition);
-                }
-            }
-            if let Some(selection) =
-                preparation.pointer_mut("/properties/items/items/properties/selectionRange")
-                && let (Some(range), Some(position)) =
-                    (definitions.get("Range"), definitions.get("Position2D"))
-            {
-                *selection = range.clone();
-                inline_leaf_reference(selection, "#/$defs/Position2D", position);
-            }
-        }
-        // Inline the small single-use reason record in the call entry.
-        if let Some(reason) = definitions.get("SymbolTargetUnavailable") {
-            inline_leaf_reference(&mut value, "#/$defs/SymbolTargetUnavailable", reason);
-        }
-        if let Some(definitions) = value.get_mut("$defs").and_then(Value::as_object_mut) {
-            definitions.remove("PreparationStatus");
-            definitions.remove("SymbolTargetUnavailable");
-        }
+        shape_call_contract(&mut value);
     }
     repair_finite_client_leaves(&mut value, tool.name.as_ref());
     if let Value::Object(shaped) = value {
         *output = shaped;
+    }
+}
+
+fn shape_call_contract(value: &mut Value) {
+    // Inline only the preparation branch's finite leaves. Expanding every
+    // reference would duplicate unrelated call results and exceed the budget.
+    let definitions = value.get("$defs").cloned().unwrap_or_default();
+    if let Some(preparation) = value.pointer_mut("/$defs/Indexed/anyOf/1") {
+        for name in ["PreparationStatus", "PositionDegradation", "HierarchyItem"] {
+            if let Some(definition) = definitions.get(name) {
+                inline_leaf_reference(preparation, &format!("#/$defs/{name}"), definition);
+            }
+        }
+        if let Some(selection) =
+            preparation.pointer_mut("/properties/items/items/properties/selectionRange")
+            && let (Some(range), Some(position)) =
+                (definitions.get("Range"), definitions.get("Position2D"))
+        {
+            *selection = range.clone();
+            inline_leaf_reference(selection, "#/$defs/Position2D", position);
+        }
+    }
+    // Inline single-use leaves to fit both standalone and dispatcher catalogs.
+    for name in [
+        "CallsStatus",
+        "SymbolTargetEnvelope",
+        "SymbolTargetUnavailable",
+    ] {
+        if let Some(definition) = definitions.get(name) {
+            inline_leaf_reference(value, &format!("#/$defs/{name}"), definition);
+        }
+    }
+    if let Some(definitions) = value.get_mut("$defs").and_then(Value::as_object_mut) {
+        for name in [
+            "PreparationStatus",
+            "CallsStatus",
+            "SymbolTargetEnvelope",
+            "SymbolTargetUnavailable",
+        ] {
+            definitions.remove(name);
+        }
     }
 }
 
@@ -1176,9 +1192,9 @@ mod tests {
                 "get_definition"
                 | "get_document_outline"
                 | "workspace_symbol_search"
-                | "get_references"
-                | "get_incoming_calls"
-                | "get_outgoing_calls" => Some("/$defs/SymbolTargetEnvelope"),
+                | "get_references" => Some("/$defs/SymbolTargetEnvelope"),
+                "get_incoming_calls" => Some("/$defs/IncomingCall/properties/symbol_target"),
+                "get_outgoing_calls" => Some("/$defs/OutgoingCall/properties/symbol_target"),
                 "get_symbol_context" => Some("/properties/symbol_target"),
                 _ => None,
             };

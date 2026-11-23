@@ -7,6 +7,7 @@ use super::Translator;
 use super::dto::{Position, Position2D, SymbolTargetEnvelope, SymbolTargetUnavailable};
 use crate::bridge::ClientPath;
 use crate::bridge::encoding::{ColumnFidelity, PositionEncoding, lsp_to_mcp_position};
+use crate::dispatcher::CallTargetWorkspace;
 use crate::error::{Error, Result, SymbolResolutionData};
 
 const MAX_REFERENCE_BYTES: usize = 8192;
@@ -211,6 +212,7 @@ impl Translator {
         self.portable_targets_checked(
             entries.into_iter().map(|(uri, point)| (uri, point, None)),
             unavailable,
+            None,
         )
         .await
     }
@@ -219,12 +221,14 @@ impl Translator {
         &self,
         entries: impl IntoIterator<Item = (lsp_types::Uri, HierarchySelection)>,
         unavailable: Option<&'static str>,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Vec<std::result::Result<SymbolTargetEnvelope, SymbolTargetUnavailable>> {
         self.portable_targets_checked(
             entries
                 .into_iter()
                 .map(|(uri, selection)| (uri, selection.normalized, Some(selection))),
             unavailable,
+            workspace,
         )
         .await
     }
@@ -233,6 +237,7 @@ impl Translator {
         &self,
         entries: impl IntoIterator<Item = (lsp_types::Uri, Position2D, Option<HierarchySelection>)>,
         unavailable: Option<&'static str>,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Vec<std::result::Result<SymbolTargetEnvelope, SymbolTargetUnavailable>> {
         let mut remaining = 4_194_304usize;
         let mut sources = std::collections::HashMap::new();
@@ -259,6 +264,20 @@ impl Translator {
                             .await
                             .map_err(|_| "source_unverifiable")?;
                         let canonical = validated.as_path().to_path_buf();
+                        if let Some(workspace) = workspace {
+                            if self.clock.now() >= deadline {
+                                return Err("budget_exhausted");
+                            }
+                            let admitted = tokio::time::timeout_at(
+                                tokio::time::Instant::from_std(deadline),
+                                workspace.admits(&canonical),
+                            )
+                            .await
+                            .map_err(|_| "budget_exhausted")?;
+                            if !admitted {
+                                return Err("workspace_unverifiable");
+                            }
+                        }
                         let (observation, acquired) = self
                             .bounded_disk_source(
                                 validated,

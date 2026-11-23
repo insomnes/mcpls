@@ -209,6 +209,33 @@ pub struct Resident {
 pub struct Lease {
     pub(crate) resident: Arc<Resident>,
 }
+
+/// Read-only routing check for targets issued by an active call request.
+#[derive(Clone)]
+pub struct CallTargetWorkspace {
+    dispatcher: Arc<Dispatcher>,
+    resident: Arc<Resident>,
+}
+
+impl CallTargetWorkspace {
+    pub(crate) fn new(dispatcher: &Arc<Dispatcher>, lease: &Lease) -> Self {
+        Self {
+            dispatcher: dispatcher.clone(),
+            resident: lease.resident.clone(),
+        }
+    }
+
+    pub(crate) async fn admits(&self, path: &Path) -> bool {
+        self.dispatcher
+            .inspect_selection(path, false, false)
+            .await
+            .is_ok_and(|selection| {
+                selection.identity == self.resident.selection.identity
+                    && selection.digest == self.resident.selection.digest
+            })
+    }
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         self.resident.touch();
@@ -516,40 +543,45 @@ impl Dispatcher {
                 .flatten().any(|root| canonical.starts_with(root))
     }
 
+    /// Apply selection policy without registering entries or retiring residents.
+    async fn inspect_selection(
+        self: &Arc<Self>,
+        path: &Path,
+        directory: bool,
+        observe_usage: bool,
+    ) -> Result<Selection> {
+        let dispatcher = self.clone();
+        let selected_path = path.to_path_buf();
+        let discover = move || dispatcher.discover(&selected_path, directory);
+        let selection = if observe_usage {
+            crate::on_blocking_pool(crate::usage::carry_observation(discover)).await
+        } else {
+            crate::on_blocking_pool(discover).await
+        }
+        .map_err(|_| DispatchError::invalid(Path::new("selected workspace")))??;
+        if selection.temporary {
+            let canonical = tokio::fs::canonicalize(path)
+                .await
+                .map_err(|_| DispatchError::invalid(path))?;
+            let explicit = self.entries.lock().await.values().any(|entry| {
+                !entry.selection.temporary && canonical.starts_with(entry.selection.root())
+            });
+            if explicit {
+                return Err(DispatchError::not_approved(path));
+            }
+            if observe_usage {
+                crate::usage::observe_selection(selection.root());
+            }
+        }
+        Ok(selection)
+    }
+
     pub(crate) async fn select(
         self: &Arc<Self>,
         path: PathBuf,
         directory: bool,
     ) -> Result<Selection> {
-        let dispatcher = self.clone();
-        let selected_path = path.clone();
-        let discover =
-            crate::usage::carry_observation(move || dispatcher.discover(&path, directory));
-        let result = crate::on_blocking_pool(discover)
-            .await
-            .map_err(|_| DispatchError::invalid(Path::new("selected workspace")))?;
-        let result = match result {
-            Ok(selection) if selection.temporary => {
-                match tokio::fs::canonicalize(&selected_path).await {
-                    Ok(canonical) => {
-                        let entries = self.entries.lock().await;
-                        let explicit = entries.values().any(|entry| {
-                            !entry.selection.temporary
-                                && canonical.starts_with(entry.selection.root())
-                        });
-                        drop(entries);
-                        if explicit {
-                            Err(DispatchError::not_approved(&selected_path))
-                        } else {
-                            crate::usage::observe_selection(selection.root());
-                            Ok(selection)
-                        }
-                    }
-                    Err(_) => Err(DispatchError::invalid(&selected_path)),
-                }
-            }
-            other => other,
-        };
+        let result = self.inspect_selection(&path, directory, true).await;
         if let Ok(selection) = &result
             && !selection.temporary
         {
@@ -569,7 +601,7 @@ impl Dispatcher {
                 .await
                 .values()
                 .filter_map(|entry| entry.resident.clone())
-                .filter(|resident| selected_path.starts_with(resident.root()))
+                .filter(|resident| path.starts_with(resident.root()))
                 .collect();
             for resident in residents {
                 let dispatcher = self.clone();

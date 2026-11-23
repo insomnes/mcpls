@@ -1423,6 +1423,87 @@ async fn corrupt_nested_git_does_not_fall_back_to_approved_parent() {
     task.await.unwrap();
 }
 
+/// A nested peer stays replayable through the issuing provider, while portable
+/// navigation uses the dispatcher selection for the peer's file.
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+#[tokio::test]
+async fn call_targets_stay_in_the_issuing_workspace(#[case] approved: bool) {
+    let mut fixture = Fixture::new(4);
+    let nested = fixture.main.join("nested workspace");
+    std::fs::create_dir(&nested).unwrap();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg(&nested)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let peer = nested.join("file.py");
+    std::fs::write(&peer, "x = 2\n").unwrap();
+    std::fs::write(nested.join("marker"), "NESTED").unwrap();
+    std::fs::write(fixture.main.join(".call-peer"), "nested workspace/file.py").unwrap();
+    if approved {
+        fixture
+            .config
+            .dispatcher
+            .as_mut()
+            .unwrap()
+            .repositories
+            .push(crate::config::DispatcherEntry {
+                path: nested.clone(),
+                profile: fixture.profile.clone(),
+            });
+    }
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    for (tool, field) in [("get_incoming_calls", "from"), ("get_outgoing_calls", "to")] {
+        let mut query = hover(&fixture.main);
+        query["include_targets"] = json!(true);
+        let initial = call(&client, tool, query).await.unwrap();
+        let retained = &initial["calls"][0];
+        assert_eq!(initial["status"], "ok", "{initial}");
+        assert_eq!(
+            retained[field]["uri"],
+            crate::bridge::path_to_uri(&peer).unwrap().as_ref()
+        );
+        assert_eq!(retained[field]["data"]["marker"], "AUTHORED MAIN");
+        assert!(retained[field]["dispatcher_context"].is_string());
+        assert!(retained.get("symbol_target").is_none(), "{retained}");
+        assert_eq!(
+            retained["symbol_target_unavailable"]["reason"],
+            "workspace_unverifiable"
+        );
+        let continued = call(
+            &client,
+            tool,
+            json!({"item": retained[field], "include_targets": true}),
+        )
+        .await
+        .unwrap();
+        let replayed = &continued["calls"][0];
+        assert_eq!(replayed[field]["data"], retained[field]["data"]);
+        assert_eq!(replayed["from_ranges"], retained["from_ranges"]);
+        assert_eq!(
+            replayed["symbol_target_unavailable"],
+            retained["symbol_target_unavailable"]
+        );
+        assert!(continued.get("status").is_none(), "{continued}");
+    }
+    assert!(
+        fixture
+            .events()
+            .iter()
+            .all(|event| event["cwd"] != json!(nested)),
+        "checking a target must not start the peer runtime"
+    );
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
 /// Diagnostic resources accept an approved root alias and release its subscription pin.
 #[tokio::test]
 #[expect(

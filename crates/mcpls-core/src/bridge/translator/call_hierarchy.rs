@@ -15,6 +15,7 @@ use super::positioned::Positioned;
 use super::routing::PreparedDocument;
 use super::symbol_refs::HierarchySelection;
 use crate::bridge::{ClientPath, Indexed};
+use crate::dispatcher::CallTargetWorkspace;
 use crate::error::Result;
 
 /// Convert LSP call hierarchy item to MCP call hierarchy item.
@@ -134,7 +135,7 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
     ) -> Result<IncomingCallsResult> {
-        self.handle_incoming_calls_with_targets(item, filter, false)
+        self.handle_incoming_calls_with_targets(item, filter, false, None)
             .await
     }
 
@@ -143,9 +144,16 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
         include_targets: bool,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<IncomingCallsResult> {
         let walk = self
-            .walk_calls(item, CallDirection::Incoming, filter, include_targets)
+            .walk_calls(
+                item,
+                CallDirection::Incoming,
+                filter,
+                include_targets,
+                workspace,
+            )
             .await?;
         Ok(IncomingCallsResult {
             filtered_calls: walk.filtered_calls,
@@ -188,7 +196,7 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
     ) -> Result<OutgoingCallsResult> {
-        self.handle_outgoing_calls_with_targets(item, filter, false)
+        self.handle_outgoing_calls_with_targets(item, filter, false, None)
             .await
     }
 
@@ -197,9 +205,16 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
         include_targets: bool,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<OutgoingCallsResult> {
         let walk = self
-            .walk_calls(item, CallDirection::Outgoing, filter, include_targets)
+            .walk_calls(
+                item,
+                CallDirection::Outgoing,
+                filter,
+                include_targets,
+                workspace,
+            )
             .await?;
         Ok(OutgoingCallsResult {
             filtered_calls: walk.filtered_calls,
@@ -225,6 +240,7 @@ impl Translator {
         direction: CallDirection,
         filter: Option<&super::CallPathFilter>,
         include_targets: bool,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<CallWalk> {
         let (raw, ctx, _doc): (Vec<RawCall>, EncodingCtx, PreparedDocument) = match direction {
             CallDirection::Incoming => {
@@ -309,7 +325,11 @@ impl Translator {
         let positions_degraded = ctx.positions_degraded();
         if let Some(selections) = selections {
             let targets = self
-                .portable_call_targets(selections, positions_degraded.map(|_| "positions_degraded"))
+                .portable_call_targets(
+                    selections,
+                    positions_degraded.map(|_| "positions_degraded"),
+                    workspace,
+                )
                 .await;
             for (call, target) in calls.iter_mut().zip(targets) {
                 match target {

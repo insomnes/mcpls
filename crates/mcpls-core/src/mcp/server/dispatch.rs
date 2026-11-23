@@ -12,7 +12,7 @@ use super::{
     ToolRouter, parse_client_path, parse_uri,
 };
 use crate::bridge::{Translator, file_move_parent};
-use crate::dispatcher::{DispatchError, Lease};
+use crate::dispatcher::{CallTargetWorkspace, DispatchError, Lease};
 
 fn selector(
     arguments: &serde_json::Map<String, Value>,
@@ -620,6 +620,18 @@ impl McplsServer {
                 })
                 .ok_or_else(|| DispatchError::stale().wire())?;
             context.extensions.insert(authenticated);
+        }
+        if matches!(name.as_str(), "get_incoming_calls" | "get_outgoing_calls")
+            && request
+                .arguments
+                .as_ref()
+                .and_then(|args| args.get("include_targets"))
+                .and_then(Value::as_bool)
+                == Some(true)
+        {
+            context
+                .extensions
+                .insert(CallTargetWorkspace::new(dispatcher, &lease));
         }
         let mut result = tokio::select! {
             ()=resident.cancel().cancelled_owned()=>return Err(McpError::new(ErrorCode(-32056),"workspace invalidated while request was pending",Some(json!({"code":"workspace_invalidated","retryable":true})))),

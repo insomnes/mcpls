@@ -69,6 +69,7 @@ use crate::bridge::{
     WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult,
 };
 use crate::config::{McpConfig, ProjectConfigStatus, ToolPrefix, ToolProfile};
+use crate::dispatcher::CallTargetWorkspace;
 use crate::redaction::{Redactions, ServerText};
 use crate::usage::{self, Collector, Outcome};
 use crate::util::{MAX_ECHOED_NAME_BYTES, escape_bounded, lock_std};
@@ -1892,7 +1893,7 @@ impl McplsServer {
 
     /// Get incoming calls (callers).
     #[tool(
-        description = "Callers of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
+        description = "Find callers by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
         title = "Incoming Calls"
     )]
     async fn get_incoming_calls(
@@ -1906,6 +1907,7 @@ impl McplsServer {
                 .extensions
                 .get::<crate::bridge::HierarchyOrigin>()
                 .cloned(),
+            context.extensions.get::<CallTargetWorkspace>(),
         )
         .await
     }
@@ -1914,12 +1916,14 @@ impl McplsServer {
         &self,
         Parameters(params): Parameters<super::tools::FilteredCallHierarchyCallsParams>,
         origin: Option<crate::bridge::HierarchyOrigin>,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<Json<CallHierarchyCallsResult<IncomingCallsResult>>, McpError> {
         self.call_hierarchy_calls(params.target, origin, |item| {
             self.context.translator.handle_incoming_calls_with_targets(
                 item,
                 params.call_path_filter.as_ref(),
                 params.include_targets,
+                workspace,
             )
         })
         .await
@@ -1927,7 +1931,7 @@ impl McplsServer {
 
     /// Get outgoing calls (callees).
     #[tool(
-        description = "Callees of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
+        description = "Find callees by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
         title = "Outgoing Calls"
     )]
     async fn get_outgoing_calls(
@@ -1941,6 +1945,7 @@ impl McplsServer {
                 .extensions
                 .get::<crate::bridge::HierarchyOrigin>()
                 .cloned(),
+            context.extensions.get::<CallTargetWorkspace>(),
         )
         .await
     }
@@ -1949,12 +1954,14 @@ impl McplsServer {
         &self,
         Parameters(params): Parameters<super::tools::FilteredCallHierarchyCallsParams>,
         origin: Option<crate::bridge::HierarchyOrigin>,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<Json<CallHierarchyCallsResult<OutgoingCallsResult>>, McpError> {
         self.call_hierarchy_calls(params.target, origin, |item| {
             self.context.translator.handle_outgoing_calls_with_targets(
                 item,
                 params.call_path_filter.as_ref(),
                 params.include_targets,
+                workspace,
             )
         })
         .await
@@ -3907,6 +3914,7 @@ mod tests {
                                 .into(),
                         ),
                         None,
+                        None,
                     )
                     .await
                     .map(|_| ()),
@@ -3916,6 +3924,7 @@ mod tests {
                             CallHierarchyCallsParams::Target(position(line, character).into())
                                 .into(),
                         ),
+                        None,
                         None,
                     )
                     .await
@@ -4019,6 +4028,7 @@ mod tests {
                             .into(),
                         ),
                         None,
+                        None,
                     )
                     .await
                     .map(|_| ()),
@@ -4030,6 +4040,7 @@ mod tests {
                             }
                             .into(),
                         ),
+                        None,
                         None,
                     )
                     .await
@@ -4287,6 +4298,7 @@ mod tests {
             server
                 .get_incoming_calls_with_origin(
                     Parameters(CallHierarchyCallsParams::Item { item }.into()),
+                    None,
                     None,
                 )
                 .await
@@ -5452,7 +5464,9 @@ mod tests {
             }
             .into(),
         );
-        let result = server.get_incoming_calls_with_origin(params, None).await;
+        let result = server
+            .get_incoming_calls_with_origin(params, None, None)
+            .await;
         assert!(result.is_err());
     }
 
@@ -5479,7 +5493,9 @@ mod tests {
             }
             .into(),
         );
-        let result = server.get_outgoing_calls_with_origin(params, None).await;
+        let result = server
+            .get_outgoing_calls_with_origin(params, None, None)
+            .await;
         assert!(result.is_err());
     }
 
@@ -8635,37 +8651,8 @@ sleep 0.3
             serde_json::json!({"name": tool, "arguments": arguments}),
         )
         .await;
-        let field = if tool == "get_incoming_calls" {
-            "from"
-        } else {
-            "to"
-        };
         let direct = &result["result"]["structuredContent"];
-        if direct["status"] == "ok"
-            && direct["calls"]
-                .as_array()
-                .is_some_and(|calls| !calls.is_empty())
-        {
-            let item = &direct["calls"][0][field];
-            let mut continued = serde_json::json!({
-                "item": item,
-                "call_path_filter": arguments.get("call_path_filter"),
-            });
-            if let Some(include_targets) = arguments.get("include_targets") {
-                continued["include_targets"] = include_targets.clone();
-            }
-            let reused = tools_call_over_the_wire(
-                fixture.server.for_new_session(),
-                serde_json::json!({
-                    "name": tool, "arguments": continued,
-                }),
-            )
-            .await;
-            let legacy = &reused["result"]["structuredContent"];
-            assert!(legacy.get("status").is_none(), "{reused}");
-            assert!(legacy.get("indexing_in_progress").is_none());
-            assert_eq!(legacy["calls"], direct["calls"]);
-        }
+        assert_call_item_replays_over_mcp(&fixture.server, tool, &arguments, direct).await;
         if direct["status"] == "ok"
             && direct["items"]
                 .as_array()
@@ -8689,6 +8676,44 @@ sleep 0.3
             "{result}"
         );
         (result["result"]["structuredContent"].clone(), requests)
+    }
+
+    async fn assert_call_item_replays_over_mcp(
+        server: &McplsServer,
+        tool: &str,
+        arguments: &serde_json::Value,
+        direct: &serde_json::Value,
+    ) {
+        let field = if tool == "get_incoming_calls" {
+            "from"
+        } else {
+            "to"
+        };
+        if direct["status"] == "ok"
+            && direct["calls"]
+                .as_array()
+                .is_some_and(|calls| !calls.is_empty())
+        {
+            let item = &direct["calls"][0][field];
+            let mut continued = serde_json::json!({
+                "item": item,
+                "call_path_filter": arguments.get("call_path_filter"),
+            });
+            if let Some(include_targets) = arguments.get("include_targets") {
+                continued["include_targets"] = include_targets.clone();
+            }
+            let reused = tools_call_over_the_wire(
+                server.for_new_session(),
+                serde_json::json!({
+                    "name": tool, "arguments": continued,
+                }),
+            )
+            .await;
+            let legacy = &reused["result"]["structuredContent"];
+            assert!(legacy.get("status").is_none(), "{reused}");
+            assert!(legacy.get("indexing_in_progress").is_none());
+            assert_eq!(legacy["calls"], direct["calls"]);
+        }
     }
 
     /// Sends one `initialize` per entry of `versions` over a fresh in-memory
@@ -10271,7 +10296,7 @@ sleep 0.3
                 .await
                 .map(|_| ()),
             McpTool::GetIncomingCalls => server
-                .get_incoming_calls_with_origin(Parameters(item().into()), None)
+                .get_incoming_calls_with_origin(Parameters(item().into()), None, None)
                 .await
                 .map(|_| ()),
             McpTool::GetCallGraph => server
@@ -10289,7 +10314,7 @@ sleep 0.3
                 .await
                 .map(|_| ()),
             McpTool::GetOutgoingCalls => server
-                .get_outgoing_calls_with_origin(Parameters(item().into()), None)
+                .get_outgoing_calls_with_origin(Parameters(item().into()), None, None)
                 .await
                 .map(|_| ()),
             McpTool::PrepareTypeHierarchy => server

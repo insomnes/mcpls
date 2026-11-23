@@ -5251,7 +5251,7 @@
   {
     "name": "get_incoming_calls",
     "title": "Incoming Calls",
-    "description": "Callers of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
+    "description": "Find callers by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -5499,12 +5499,6 @@
     },
     "outputSchema": {
       "$defs": {
-        "CallsStatus": {
-          "enum": [
-            "ok"
-          ],
-          "type": "string"
-        },
         "HierarchyItem": {
           "properties": {
             "data": {},
@@ -5558,7 +5552,20 @@
               "type": "array"
             },
             "symbol_target": {
-              "$ref": "#/$defs/SymbolTargetEnvelope"
+              "additionalProperties": false,
+              "properties": {
+                "file_path": {
+                  "type": "string"
+                },
+                "symbol_ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_path",
+                "symbol_ref"
+              ],
+              "type": "object"
             },
             "symbol_target_unavailable": {
               "properties": {
@@ -5653,7 +5660,10 @@
                   ]
                 },
                 "status": {
-                  "$ref": "#/$defs/CallsStatus"
+                  "enum": [
+                    "ok"
+                  ],
+                  "type": "string"
                 },
                 "truncated": {
                   "type": "boolean"
@@ -5937,22 +5947,6 @@
             "position_source"
           ],
           "type": "object"
-        },
-        "SymbolTargetEnvelope": {
-          "additionalProperties": false,
-          "properties": {
-            "file_path": {
-              "type": "string"
-            },
-            "symbol_ref": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "file_path",
-            "symbol_ref"
-          ],
-          "type": "object"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6135,7 +6129,7 @@
   {
     "name": "get_outgoing_calls",
     "title": "Outgoing Calls",
-    "description": "Callees of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
+    "description": "Find callees by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -6383,12 +6377,6 @@
     },
     "outputSchema": {
       "$defs": {
-        "CallsStatus": {
-          "enum": [
-            "ok"
-          ],
-          "type": "string"
-        },
         "HierarchyItem": {
           "properties": {
             "data": {},
@@ -6471,7 +6459,10 @@
                   ]
                 },
                 "status": {
-                  "$ref": "#/$defs/CallsStatus"
+                  "enum": [
+                    "ok"
+                  ],
+                  "type": "string"
                 },
                 "truncated": {
                   "type": "boolean"
@@ -6674,7 +6665,20 @@
               "type": "array"
             },
             "symbol_target": {
-              "$ref": "#/$defs/SymbolTargetEnvelope"
+              "additionalProperties": false,
+              "properties": {
+                "file_path": {
+                  "type": "string"
+                },
+                "symbol_ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "file_path",
+                "symbol_ref"
+              ],
+              "type": "object"
             },
             "symbol_target_unavailable": {
               "properties": {
@@ -6819,22 +6823,6 @@
             "container",
             "position",
             "position_source"
-          ],
-          "type": "object"
-        },
-        "SymbolTargetEnvelope": {
-          "additionalProperties": false,
-          "properties": {
-            "file_path": {
-              "type": "string"
-            },
-            "symbol_ref": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "file_path",
-            "symbol_ref"
           ],
           "type": "object"
         }

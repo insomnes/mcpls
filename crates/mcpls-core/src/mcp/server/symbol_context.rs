@@ -594,6 +594,7 @@ impl McplsServer {
                             include_targets: false,
                         }),
                         None,
+                        None,
                     )
                     .await,
                 ),

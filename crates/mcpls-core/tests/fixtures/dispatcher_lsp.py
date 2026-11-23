@@ -101,6 +101,10 @@ while True:
         result = [{"name": "entry", "kind": 12, "uri": params["textDocument"]["uri"], "data": {"marker": (root / "marker").read_text(), "server_pid": os.getpid()},
                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
                    "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]
+    elif method in ("callHierarchy/incomingCalls", "callHierarchy/outgoingCalls") and (root / ".call-peer").exists():
+        target = root / (root / ".call-peer").read_text().strip()
+        key = "from" if method == "callHierarchy/incomingCalls" else "to"
+        result = [{key: {**params["item"], "uri": target.as_uri()}, "fromRanges": [params["item"]["range"]]}]
     elif method == "callHierarchy/incomingCalls":
         result = [{"from": params["item"], "fromRanges": [params["item"]["range"]]}]
     elif method == "callHierarchy/outgoingCalls":
