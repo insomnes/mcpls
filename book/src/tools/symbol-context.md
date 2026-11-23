@@ -288,6 +288,7 @@ List unavailability reasons are:
 | `positions_degraded` | Position conversion cannot establish exact coordinates. |
 | `non_file_uri` | The location has no usable local file URI. |
 | `source_unverifiable` | Source is inaccessible, outside authorized roots, invalid UTF-8, oversized, changed during acquisition, or unavailable before the acquisition deadline. |
+| `workspace_unverifiable` | The dispatcher cannot verify that the call peer's file selects the runtime that issued the call result. |
 | `position_unverifiable` | The point is outside source or splits a UTF-16 character. |
 | `reference_encoding` | The existing reference cannot be encoded. |
 | `reference_too_large` | The encoded reference exceeds 8192 UTF-8 bytes. |
