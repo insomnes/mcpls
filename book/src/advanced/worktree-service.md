@@ -79,6 +79,69 @@ Markers select automatic roots; they do not suppress servers for the requested l
 
 Automatic contexts share the normal resident capacity, startup limits, backoff, idle timeout, subscription pins, and cleanup rules. Concurrent clients selecting the same canonical root share one runtime. Automatic registrations disappear after cleanup. A status-only discovery returns a transient snapshot and creates no lasting registration. Cleanup and recreation invalidate old continuation data.
 
+## Add Terraform and Bash to one automatic checkout
+
+Keep the existing automatic parent and fallback profile. For a checkout already
+under that parent, append a separate `[[dispatcher.auto_workspaces]]` entry.
+Set its `path` to the checkout root. This example targets `/srv/scratch/infra`
+under the existing `/srv/scratch` policy.
+
+```toml
+[[dispatcher.auto_workspaces]]
+path = "/srv/scratch/infra"
+profile = "/home/user/.config/mcpls/profiles/infra.toml"
+```
+
+Copy the fallback profile to `infra.toml`, including its workspace settings,
+providers, and project markers. Append the two server entries below. They omit
+project markers so that the existing markers and Git boundary still select the
+automatic root. Sibling checkouts continue to use the fallback profile.
+
+Install terraform-ls 0.39.1 for the service host's OS and architecture.
+Verify the archive against the release checksums, then place the executable
+at the path in `command`. [HashiCorp release](https://releases.hashicorp.com/terraform-ls/0.39.1/)
+
+The Linux amd64 archive SHA-256 is
+`fe2a158e4a1a8ec8047dae9e06c439b468412aa579929ba28b2e1258cedef9c0`.
+
+With Node.js 20 or newer, install bash-language-server 5.8.1 into a
+service-controlled directory outside the automatic parents.
+[npm package](https://www.npmjs.com/package/bash-language-server/v/5.8.1)
+
+```bash
+npm install --global --prefix /opt/mcpls/providers/bash-5.8.1 bash-language-server@5.8.1
+```
+
+The npm executable uses `#!/usr/bin/env node`. Check that `node` resolves to
+Node.js 20 or newer on the `PATH` the language server receives from systemd.
+An interactive shell can have a different `PATH`. If the service's `PATH`
+lacks Node.js, set `env = { PATH = "/opt/node/bin:/usr/bin:/bin" }` in the
+Bash server entry, using the actual Node.js `bin` directory and any other
+directories that server needs. This replaces `PATH` only for that provider.
+
+```toml
+[[lsp_servers]]
+name = "terraform-ls"
+language_id = "terraform"
+command = "/opt/mcpls/providers/terraform-ls-0.39.1/terraform-ls"
+args = ["serve"]
+file_patterns = ["*.tf"]
+
+[[lsp_servers]]
+name = "bash-language-server"
+language_id = "shellscript"
+command = "/opt/mcpls/providers/bash-5.8.1/bin/bash-language-server"
+args = ["start"]
+file_patterns = ["*.sh"]
+```
+
+Use absolute paths to service-controlled executables and profiles outside the
+automatic parents. In untrusted mode, start each server only if its identity
+is authorized with `--allow-server` and the executable checks pass. Keep the
+other approvals and trust settings.
+After an authorized restart, use `get_tool_support` on a `.tf` and a `.sh`
+file in the checkout to inspect the active providers and their navigation tools.
+
 ## Select a workspace
 
 File tools keep their absolute `file_path` parameter. These fileless tools require an absolute `workspace_path` directory in dispatcher mode:
