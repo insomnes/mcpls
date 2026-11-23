@@ -99,6 +99,8 @@ For `get_workspace_diagnostics`, `directory_path` filters results within the run
 
 `get_tool_support` accepts `file_path`, `workspace_path`, or neither. When both are supplied, they must select the same workspace. Without a selector, dispatcher mode returns `basis: "configured"`, configured language routes, and unknown LSP capability coverage. It starts no backend. A selector returns `basis: "runtime"`, `workspace_path`, `runtime_generation`, and actual server capabilities. File selection starts only backends for the selected language. For TSX and JSX, file selection can also start the base TypeScript or JavaScript provider for tools without a dedicated React route. The first semantic request to a React file can start its provider directly.
 
+File selection limits `language` coverage to the detected language. Tools with `workspace` coverage still report the applicable workspace aggregate. Workspace diagnostic routes list each provider's configured languages. See [Tool support](../tools/server-control.md#get_tool_support).
+
 No operation selects a workspace from the daemon's current directory, the previous request, or MCP roots. MCP roots are optional hints and grant no approval. A returned external dependency location remains marked according to the normal `out_of_workspace` behavior. That result does not authorize a later standalone source request outside approved roots.
 
 The catalog is fixed by daemon mode, tool profile, and prefix. Dispatcher mode adds `get_workspace_status`: 37 agent tools or 40 full tools. Static mode exposes 36 agent tools or 39 full tools. Discovery and eviction do not alter these catalogs.

@@ -208,11 +208,27 @@ async fn cold_tsx_starts_the_routed_provider() {
                     .unwrap();
                 assert_eq!(support["basis"], "runtime");
                 assert_eq!(support["languages"], json!(["typescriptreact"]));
-                assert!(
-                    support["tools"].as_array().unwrap().iter().any(|tool| {
-                        tool["name"] == "get_definition" && tool["coverage"] == "all"
-                    }),
-                    "{support}"
+                let tool = |name: &str| {
+                    support["tools"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|tool| tool["name"] == name)
+                        .unwrap()
+                };
+                assert_eq!(tool("get_definition")["coverage"], "all");
+                assert_eq!(tool("get_definition")["coverage_scope"], "language");
+                let diagnostics = tool("get_workspace_diagnostics");
+                assert_eq!(diagnostics["coverage"], "unknown");
+                assert_eq!(diagnostics["coverage_scope"], "workspace");
+                assert_eq!(
+                    diagnostics["routes"][0],
+                    json!({"server":"python","status":"initializing","languages":["python"]})
+                );
+                assert_eq!(
+                    diagnostics["routes"][if explicit { 2 } else { 1 }],
+                    json!({"server":provider,"status":"capability_not_advertised",
+                        "capability":"diagnosticProvider.workspaceDiagnostics","languages":[provider]})
                 );
             }
             let args = json!({"file_path":file,"line":2,"character":20});
@@ -327,6 +343,22 @@ async fn lazy_catalog_and_worktree_isolation() {
     assert_eq!(before.len(), 38);
     let support = call(&client, "get_tool_support", json!({})).await.unwrap();
     assert_eq!(support["basis"], "configured");
+    let tool = |name: &str| {
+        support["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(tool("get_workspace_status")["coverage_scope"], "local");
+    assert_eq!(tool("get_workspace_status")["coverage"], "always");
+    assert_eq!(tool("get_hover")["coverage_scope"], "language");
+    assert_eq!(
+        tool("get_workspace_diagnostics"),
+        &json!({"name":"get_workspace_diagnostics","coverage":"unknown","coverage_scope":"workspace",
+            "routes":[{"server":"python","status":"initializing","languages":["python"]}]})
+    );
     let status = call(
         &client,
         "get_workspace_status",

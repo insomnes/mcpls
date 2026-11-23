@@ -26,6 +26,26 @@ pub(super) enum ToolBackend {
     Local,
 }
 
+/// Whether coverage refers to report languages, workspace routes, or local service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub(super) enum CoverageScope {
+    Language,
+    Workspace,
+    Local,
+}
+
+impl ToolBackend {
+    pub(super) const fn coverage_scope(self) -> CoverageScope {
+        match self {
+            Self::Document(_) => CoverageScope::Language,
+            Self::Workspace(_) | Self::WorkspaceDiagnostics => CoverageScope::Workspace,
+            Self::Local => CoverageScope::Local,
+        }
+    }
+}
+
 /// The static description of one [`McpTool`]: the single record from which
 /// [`McpTool::name`] and [`McpTool::spec`] are derived.
 #[derive(Debug, Clone, Copy)]
@@ -250,16 +270,16 @@ pub(super) fn prefixed_tool_name(prefix: Option<&ToolPrefix>, name: &str) -> Str
     prefix.map_or_else(|| name.to_string(), |prefix| format!("{prefix}_{name}"))
 }
 
-/// How widely a tool is usable across the languages in the report.
+/// How widely a tool is usable within its coverage scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ToolCoverage {
-    /// Supported for every listed language.
+    /// Supported across the coverage scope.
     All,
-    /// Supported for some listed languages but not all.
+    /// Supported for part of the coverage scope.
     #[serde(rename = "some")]
     Partial,
-    /// Supported for no listed language (or nothing is configured).
+    /// Unsupported across the coverage scope (or nothing is configured).
     #[serde(rename = "none")]
     Unsupported,
     /// Not supported anywhere yet, but at least one server is still initializing.
@@ -372,7 +392,7 @@ impl From<&MemberSupport> for RouteStatus {
     }
 }
 
-/// The languages of one tool that share an identical [`RouteSupport`].
+/// A route with its configured language labels.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct LanguageGroup {
     languages: Vec<LanguageId>,
@@ -382,14 +402,12 @@ pub(super) struct LanguageGroup {
 
 /// The routes of one tool in the report.
 ///
-/// Serializes as a flat array in both variants: document routes are grouped
-/// by identical support (`languages` lists the members), a workspace route has
-/// no language and is a single element without `languages`.
+/// Serializes as a flat array. Document routes and workspace diagnostics
+/// providers carry language labels. Other workspace routes omit them.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum ToolRoutes {
-    /// Per-document tool: languages grouped by identical support, in
-    /// first-seen order over the sorted languages.
-    Document(Vec<LanguageGroup>),
+    /// Document routes grouped by support, or diagnostics providers in config order.
+    WithLanguages(Vec<LanguageGroup>),
     /// Workspace-wide tool: its one route.
     Workspace(RouteSupport),
     /// Workspace-wide tool asked of several servers: one route per server, in
@@ -412,19 +430,18 @@ impl ToolRoutes {
                 }),
             }
         }
-        Self::Document(groups)
+        Self::WithLanguages(groups)
     }
 }
 
-/// One route of a tool: the languages that share this support status.
-///
-/// The languages are absent for workspace-wide tools.
+/// One support route.
 #[derive(JsonSchema)]
 #[expect(
     dead_code,
     reason = "describes the wire shape for schema generation only"
 )]
 struct RouteShape {
+    /// Languages grouped by status, or configured languages of a workspace diagnostics provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     languages: Option<Vec<LanguageId>>,
     #[serde(flatten)]
@@ -444,7 +461,7 @@ impl JsonSchema for ToolRoutes {
 impl Serialize for ToolRoutes {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Document(groups) => serializer.collect_seq(groups),
+            Self::WithLanguages(groups) => serializer.collect_seq(groups),
             Self::Workspace(support) => {
                 serializer.collect_seq(std::iter::once(RouteStatus::from(support)))
             }
@@ -458,6 +475,7 @@ impl Serialize for ToolRoutes {
 pub(super) struct ToolEntry {
     name: String,
     coverage: ToolCoverage,
+    coverage_scope: CoverageScope,
     #[serde(skip_serializing_if = "Option::is_none")]
     routes: Option<ToolRoutes>,
 }
@@ -542,12 +560,20 @@ impl ToolSupportReport {
                         } else {
                             ToolCoverage::Unsupported
                         };
-                        (coverage, Some(ToolRoutes::FanOut(members)))
+                        let routes = members
+                            .iter()
+                            .map(|member| LanguageGroup {
+                                languages: snapshot.configured_languages_for(member.server()),
+                                support: RouteStatus::from(member),
+                            })
+                            .collect();
+                        (coverage, Some(ToolRoutes::WithLanguages(routes)))
                     }
                 };
                 ToolEntry {
                     name: prefixed_tool_name(prefix, spec.name),
                     coverage,
+                    coverage_scope: spec.backend.coverage_scope(),
                     routes,
                 }
             })
@@ -735,9 +761,10 @@ mod tests {
             .find(|tool| tool.name == "get_tool_support")
             .unwrap();
         let schema = serde_json::Value::Object((*tool.output_schema.unwrap()).clone());
-        let entry = |name: &str, routes| ToolEntry {
+        let entry = |name: &str, coverage_scope, routes| ToolEntry {
             name: name.to_owned(),
             coverage: ToolCoverage::Partial,
+            coverage_scope,
             routes: Some(routes),
         };
         let member = MemberSupport::new(ServerId::from_static("s"), MemberStatus::Supported);
@@ -747,13 +774,22 @@ mod tests {
             tools: vec![
                 entry(
                     "document",
-                    ToolRoutes::Document(vec![LanguageGroup {
+                    CoverageScope::Language,
+                    ToolRoutes::WithLanguages(vec![LanguageGroup {
                         languages: vec![LanguageId::from_static("rust")],
                         support: RouteStatus::from(&RouteSupport::NoServer),
                     }]),
                 ),
-                entry("workspace", ToolRoutes::Workspace(RouteSupport::NoServer)),
-                entry("fan_out", ToolRoutes::FanOut(vec![member])),
+                entry(
+                    "workspace",
+                    CoverageScope::Workspace,
+                    ToolRoutes::Workspace(RouteSupport::NoServer),
+                ),
+                entry(
+                    "fan_out",
+                    CoverageScope::Workspace,
+                    ToolRoutes::FanOut(vec![member]),
+                ),
             ],
         };
         let value = serde_json::to_value(&report).unwrap();

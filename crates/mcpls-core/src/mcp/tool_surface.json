@@ -9363,13 +9363,13 @@
   {
     "name": "get_tool_support",
     "title": "Tool Support",
-    "description": "Report tool support by language, with runtime_provenance for the running service. file_path restricts the report to one language; workspace_path selects a workspace. Both must select the same workspace. In dispatcher mode, no selector returns basis:configured without starting a backend; a selector returns basis:runtime with workspace_path and runtime_generation. coverage is all, some, none, unknown, or always. unknown means initialization; always needs no LSP. Routes identify supported, push_only, capability_not_advertised, initializing, unavailable, or no_server. Workspace-symbol fanout lists one route per admitted server. Advertised support does not guarantee successful indexing, diagnostics, or requests.",
+    "description": "Tool support with runtime_provenance. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list configured provider languages. Coverage can be all, some, none, unknown (initializing), or always (local). Advertised support does not guarantee request success.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "file_path": {
-          "description": "Absolute path to a file; restricts the report to its language.",
+          "description": "Absolute file path. Limits language-scoped coverage to its language.",
           "type": [
             "string",
             "null"
@@ -9597,6 +9597,14 @@
             "coverage": {
               "$ref": "#/$defs/ToolCoverage"
             },
+            "coverage_scope": {
+              "enum": [
+                "language",
+                "workspace",
+                "local"
+              ],
+              "type": "string"
+            },
             "name": {
               "type": "string"
             },
@@ -9613,7 +9621,8 @@
           },
           "required": [
             "name",
-            "coverage"
+            "coverage",
+            "coverage_scope"
           ],
           "type": "object"
         },

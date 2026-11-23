@@ -8,15 +8,23 @@ In this chapter you learn the four tools that look at the language servers thems
 
 ## get_tool_support
 
-Reports which tools are usable for which languages in the current session, without making a call that is certain to fail. Use it as an optional diagnostic aid when checking language support.
+Reports tool support for the selected context.
 
-Argument: optional `file_path`, which restricts the report to that file's language.
+The optional `file_path` limits language-scoped coverage to the file's detected language. Workspace coverage retains its aggregate across applicable routes.
 
 ```json
 { "file_path": "/work/app/src/main.rs" }
 ```
 
-Per tool, `coverage` is `all`, `some`, `none`, `unknown` (a server is still initializing) or `always` (needs no language server). `routes` groups languages by `status`:
+Each tool reports `coverage_scope`:
+
+| `coverage_scope` | Meaning |
+|------------------|---------|
+| `language` | Coverage across the report's `languages` |
+| `workspace` | Coverage of the applicable workspace routes, or configured alternatives in a configured report |
+| `local` | mcpls serves the tool without an LSP capability |
+
+`coverage` can be `all`, `some`, `none`, `unknown` (a server is still initializing), or `always` (local). Document routes group languages by shared `status`.
 
 | `status` | Meaning |
 |----------|---------|
@@ -33,6 +41,7 @@ A tool that is sent to several servers at once, today `workspace_symbol_search` 
 {
   "name": "workspace_symbol_search",
   "coverage": "all",
+  "coverage_scope": "workspace",
   "routes": [
     { "server": "rust-analyzer", "status": "supported" },
     { "server": "pyright", "status": "unavailable" }
@@ -41,6 +50,27 @@ A tool that is sent to several servers at once, today `workspace_symbol_search` 
 ```
 
 `coverage` follows the aggregate of the set, not the per-server list: it is `all` as soon as one member is `supported`, whatever the others report (as in the example), `unknown` when none is but one is `initializing`, and `none` otherwise. Read the routes to see which servers will not answer. A server that untrusted-workspace mode refused is not listed. With a single eligible server the entry keeps its usual shape.
+
+`get_workspace_diagnostics` lists provider routes in configuration order. Each route names its `server` and the provider's configured `languages`. Match the detected file language against those arrays to find the corresponding providers. Several providers can list the same language. The pull itself uses the workspace and server selectors.
+
+```json
+{
+  "name": "get_workspace_diagnostics",
+  "coverage": "unknown",
+  "coverage_scope": "workspace",
+  "routes": [
+    {
+      "server": "ts-provider",
+      "languages": ["typescript"],
+      "status": "capability_not_advertised",
+      "capability": "diagnosticProvider.workspaceDiagnostics"
+    },
+    { "server": "pyright", "languages": ["python"], "status": "initializing" }
+  ]
+}
+```
+
+The TypeScript provider lacks the capability. The initializing Python provider keeps workspace coverage `unknown`.
 
 `supported` means the call will be dispatched, not that it will succeed: indexing, push-only diagnostics and respawn backoff can still fail it.
 

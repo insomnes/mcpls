@@ -294,6 +294,11 @@ impl ToolSupportSnapshot {
             .collect()
     }
 
+    /// Configured language labels for a provider, independent of live routes.
+    pub(crate) fn configured_languages_for(&self, server: &ServerId) -> Vec<LanguageId> {
+        self.configured_router.languages_routed_to(server)
+    }
+
     fn fan_out_members(&self, tool: ToolKind) -> Option<FanOutMembers> {
         workspace_fan_out_members(
             &self.configured_router,

@@ -42,6 +42,8 @@ This fork is version `0.10.0+insomnes.1`. It merges the complete upstream
   `file_path` and optional `navigation_position` into a position-based tool.
   In standalone mode, clients can retry `ServerInitializing` (`-32051`) while
   the provider starts.
+- `get_tool_support` identifies language, workspace, and local coverage. Its
+  workspace diagnostics routes list the configured languages of each provider.
 - `get_references` accepts `include_targets:true` to attach portable occurrence targets or unavailable reasons to retained locations. Files mode omits portable targets. Copy each complete target into definition or context navigation without reconstructing coordinates.
 - `get_incoming_calls` and `get_outgoing_calls` accept `include_targets:true`.
   Copy a retained call's `symbol_target` into `get_symbol_context` with

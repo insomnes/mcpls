@@ -13,6 +13,7 @@ use super::{
 };
 use crate::bridge::{Translator, file_move_parent};
 use crate::dispatcher::{CallTargetWorkspace, DispatchError, Lease};
+use crate::mcp::tool_support::CoverageScope;
 
 fn selector(
     arguments: &serde_json::Map<String, Value>,
@@ -81,6 +82,31 @@ fn hierarchy(value: &mut Value) {
             }
         }
         _ => {}
+    }
+}
+
+fn add_configured_route(routes: &mut Vec<Value>, route: &Value, scope: &Value) {
+    if routes.contains(route) {
+        return;
+    }
+    // The same diagnostic provider ID can occur in several workspace profiles.
+    // Keep the existing row and collect its language labels across alternatives.
+    if scope == "workspace"
+        && let Some(languages) = route["languages"].as_array()
+        && let Some(existing) = routes.iter_mut().find(|existing| {
+            existing["server"] == route["server"]
+                && existing["status"] == route["status"]
+                && existing["capability"] == route["capability"]
+        })
+        && let Some(existing_languages) = existing["languages"].as_array_mut()
+    {
+        for language in languages {
+            if !existing_languages.contains(language) {
+                existing_languages.push(language.clone());
+            }
+        }
+    } else {
+        routes.push(route.clone());
     }
 }
 
@@ -169,9 +195,7 @@ impl McplsServer {
                         .into_iter()
                         .flatten()
                     {
-                        if !entries.contains(route) {
-                            entries.push(route.clone());
-                        }
+                        add_configured_route(entries, route, &tool["coverage_scope"]);
                     }
                 }
             }
@@ -211,12 +235,27 @@ impl McplsServer {
                     })
             });
         }
-        let tools=self.tool_router.list_all().iter().map(|tool| {
-            let plain=self.unprefixed(&tool.name);
-            let local=plain=="get_workspace_status" || super::McpTool::ALL.iter().find(|kind|kind.name()==plain).is_some_and(|kind|matches!(kind.spec().backend,super::super::tool_support::ToolBackend::Local));
-            let routes=grouped.remove(tool.name.as_ref()).unwrap_or_default();
-            if local {json!({"name":tool.name,"coverage":"always"})} else {let unknown=routes.iter().any(|route|route.get("status").and_then(Value::as_str)==Some("initializing"));json!({"name":tool.name,"coverage":if unknown {"unknown"} else {"none"},"routes":routes})}
-        }).collect::<Vec<_>>();
+        let tools = self
+            .tool_router
+            .list_all()
+            .iter()
+            .map(|tool| {
+                let plain = self.unprefixed(&tool.name);
+                // The dispatcher adds the local workspace status tool.
+                let scope = super::McpTool::ALL
+                    .iter()
+                    .find(|kind| kind.name() == plain)
+                    .map_or(CoverageScope::Local, |kind| kind.spec().backend.coverage_scope());
+                if scope == CoverageScope::Local {
+                    json!({"name":tool.name,"coverage":"always","coverage_scope":scope})
+                } else {
+                    let routes = grouped.remove(tool.name.as_ref()).unwrap_or_default();
+                    let unknown = routes.iter().any(|route| route["status"] == "initializing");
+                    let coverage = if unknown { "unknown" } else { "none" };
+                    json!({"name":tool.name,"coverage":coverage,"coverage_scope":scope,"routes":routes})
+                }
+            })
+            .collect::<Vec<_>>();
         Ok(completed(
             json!({"basis":"configured","languages":languages,"tools":tools,"runtime_provenance":super::super::runtime_provenance::current()}),
         ))

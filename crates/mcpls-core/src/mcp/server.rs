@@ -798,7 +798,7 @@ impl McplsServer {
             // fields while avoiding repeated routing prose in each tool.
             if name == "get_tool_support" {
                 route.attr.description = Some(Cow::Borrowed(
-                    "Tool support by language, with runtime_provenance for the running service. No selector: configured support without startup. file_path or workspace_path: runtime support; both must select the same workspace. Coverage: all, some, none, unknown (initializing), always (local). Advertised support does not guarantee request success.",
+                    "With no selector, report configured support without startup. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list provider languages. Both selectors must select the same workspace.",
                 ));
             }
             if name == "get_workspace_status" {
@@ -2438,9 +2438,9 @@ impl McplsServer {
             .map_err(ToolFailure::Protocol)
     }
 
-    /// Report which tools are usable for which languages.
+    /// Report tool support for the selected context.
     #[tool(
-        description = "Report tool support by language, with runtime_provenance for the running service. file_path restricts the report to one language; workspace_path selects a workspace. Both must select the same workspace. In dispatcher mode, no selector returns basis:configured without starting a backend; a selector returns basis:runtime with workspace_path and runtime_generation. coverage is all, some, none, unknown, or always. unknown means initialization; always needs no LSP. Routes identify supported, push_only, capability_not_advertised, initializing, unavailable, or no_server. Workspace-symbol fanout lists one route per admitted server. Advertised support does not guarantee successful indexing, diagnostics, or requests.",
+        description = "Tool support with runtime_provenance. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list configured provider languages. Coverage can be all, some, none, unknown (initializing), or always (local). Advertised support does not guarantee request success.",
         title = "Tool Support"
     )]
     async fn get_tool_support(
@@ -8115,6 +8115,10 @@ sleep 0.3
                 let report = supported["result"]["structuredContent"]["tools"]
                     .as_array()
                     .unwrap();
+                assert!(report.iter().all(|tool| matches!(
+                    tool["coverage_scope"].as_str(),
+                    Some("language" | "workspace" | "local")
+                )));
                 let mut listed_names: Vec<_> = tools.iter().map(|t| t["name"].clone()).collect();
                 let mut supported_names: Vec<_> =
                     report.iter().map(|t| t["name"].clone()).collect();
@@ -10591,8 +10595,33 @@ sleep 0.3
             ],
             McpConfig::default(),
         );
-        let report = report_json(&fixture.server, Some(PathBuf::from(&fixture.file))).await;
+        let response = tools_call_over_the_wire(
+            fixture.server.for_new_session(),
+            serde_json::json!({"name": "get_tool_support", "arguments": {"file_path": fixture.file}}),
+        )
+        .await;
+        let report = &response["result"]["structuredContent"];
         assert_eq!(report["languages"], serde_json::json!(["rust"]));
+        assert_eq!(
+            tool_entry(report, "get_hover")["coverage_scope"],
+            "language"
+        );
+        assert_eq!(
+            tool_entry(report, "get_server_logs")["coverage_scope"],
+            "local"
+        );
+        let diagnostics = tool_entry(report, "get_workspace_diagnostics");
+        assert_eq!(diagnostics["coverage_scope"], "workspace");
+        assert_eq!(diagnostics["coverage"], "none");
+        assert_eq!(
+            diagnostics["routes"],
+            serde_json::json!([
+                {"server":"rust-srv","languages":["rust"],"status":"capability_not_advertised",
+                 "capability":"diagnosticProvider.workspaceDiagnostics"},
+                {"server":"py-srv","languages":["python"],"status":"capability_not_advertised",
+                 "capability":"diagnosticProvider.workspaceDiagnostics"}
+            ])
+        );
 
         let outside = fixture
             .server
