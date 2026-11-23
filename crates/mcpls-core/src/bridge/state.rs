@@ -1781,6 +1781,7 @@ impl DocumentTracker {
         // The extra byte distinguishes EOF from reaching the read cap.
         self.read_line_with_gate(OpenGate::Ungated(path), line, budget.saturating_add(1))
             .await
+            .0
     }
 
     /// Reads source for a workspace diagnostic through an exact contained
@@ -1791,13 +1792,18 @@ impl DocumentTracker {
         path: &WorkspacePath,
         line: u32,
         budget: u64,
-    ) -> Result<LineRead> {
+    ) -> LineRead {
         let gate = OpenGate::Contained {
             roots,
             path,
             exact: true,
         };
-        self.read_line_with_gate(gate, line, budget).await
+        let (read, bytes_read) = self.read_line_with_gate(gate, line, budget).await;
+        LineRead {
+            text: read.ok().and_then(|read| read.text),
+            // Charge one unit for a lookup that makes no read progress.
+            bytes_read: bytes_read.max(1),
+        }
     }
 
     async fn read_line_with_gate(
@@ -1805,17 +1811,15 @@ impl DocumentTracker {
         gate: OpenGate<'_>,
         line: u32,
         cap: u64,
-    ) -> Result<LineRead> {
-        let contained = matches!(gate, OpenGate::Contained { .. });
+    ) -> (Result<LineRead>, u64) {
         let Ok((file, _meta)) = self.open_checked(gate).await else {
-            return Ok(LineRead {
-                text: None,
-                bytes_read: if contained {
-                    1
-                } else {
-                    OPEN_FAILURE_CHARGE_BYTES
-                },
-            });
+            return (
+                Ok(LineRead {
+                    text: None,
+                    bytes_read: OPEN_FAILURE_CHARGE_BYTES,
+                }),
+                0,
+            );
         };
         let cap = self.limits.max_file_size.read_cap().min(cap);
         let mut reader = tokio::io::BufReader::new(file.take(cap));
@@ -1824,15 +1828,11 @@ impl DocumentTracker {
             source: e,
         };
 
-        let mut read = read_nth_line(&mut reader, line, cap)
-            .await
-            .map_err(io_err)?;
-        if contained {
-            // Count bytes read ahead by the buffer, too. Charge one unit for
-            // empty reads so failed line lookups also use the pull's budget.
-            read.bytes_read = cap.saturating_sub(reader.get_ref().limit()).max(1);
-        }
-        Ok(read)
+        let read = read_nth_line(&mut reader, line, cap).await.map_err(io_err);
+        // Take tracks bytes from successful reads, including read-ahead
+        // before a later I/O error.
+        let bytes_read = cap.saturating_sub(reader.get_ref().limit());
+        (read, bytes_read)
     }
 
     /// Enqueues `didOpen` for `server`, preceded by the `didClose` it still

@@ -215,15 +215,10 @@ impl DiagnosticSource<'_> {
         }
         // A workspace pull may describe an unopened file or a newer disk
         // version than the tracker has sent to a provider.
-        let Ok(read) = self
+        let read = self
             .tracker
             .read_line_contained(self.roots, path, line, self.bytes_remaining)
-            .await
-        else {
-            // A mid-read error can leave the actual byte count unknown.
-            self.bytes_remaining = 0;
-            return None;
-        };
+            .await;
         self.bytes_remaining = self.bytes_remaining.saturating_sub(read.bytes_read);
         read.text
     }
