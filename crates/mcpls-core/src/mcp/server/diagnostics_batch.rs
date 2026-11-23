@@ -1,5 +1,7 @@
 //! Bounded composition of the existing per-file diagnostics read.
 
+use std::collections::BTreeMap;
+
 use futures::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 
@@ -111,9 +113,10 @@ impl McplsServer {
     ) -> Result<(Option<crate::dispatcher::Selection>, Vec<PathBuf>), McpError> {
         let mut selected = None;
         let mut read_paths = Vec::with_capacity(paths.len());
+        let mut workspace_indices = BTreeMap::<PathBuf, Vec<usize>>::new();
         // Selection is deliberately separate from demand: even the last path
         // must be approved before the first logical diagnostic read.
-        for path in paths {
+        for (index, path) in paths.iter().enumerate() {
             // Match single-file dispatch: demand and reads use the approved
             // canonical spelling, while the response preserves the input.
             let read_path = tokio::fs::canonicalize(path)
@@ -126,14 +129,10 @@ impl McplsServer {
                     .select(existing, false)
                     .await
                     .map_err(DispatchError::wire)?;
-                if selected
-                    .as_ref()
-                    .is_some_and(|first: &crate::dispatcher::Selection| {
-                        first.root() != selection.root()
-                    })
-                {
-                    return Err(invalid("batch paths select different workspaces"));
-                }
+                workspace_indices
+                    .entry(selection.root().to_path_buf())
+                    .or_default()
+                    .push(index);
                 selected = Some(selection);
             } else {
                 let client = super::parse_client_path(existing)?;
@@ -143,6 +142,21 @@ impl McplsServer {
                     .await
                     .map_err(|error| self.render_error(error))?;
             }
+        }
+        if workspace_indices.len() > 1 {
+            let mut workspaces = Vec::with_capacity(workspace_indices.len());
+            for (root, input_indices) in workspace_indices {
+                let workspace_root = root
+                    .to_str()
+                    .ok_or_else(|| DispatchError::invalid(&root).wire())?;
+                workspaces.push(
+                    json!({"workspace_root": workspace_root, "input_indices": input_indices}),
+                );
+            }
+            return Err(McpError::invalid_params(
+                "batch paths select different workspaces",
+                Some(json!({"code": "batch_workspace_conflict", "workspaces": workspaces})),
+            ));
         }
         Ok((selected, read_paths))
     }

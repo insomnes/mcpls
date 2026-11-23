@@ -70,6 +70,32 @@ have `error` with numeric `code`, string `message`, and boolean `retryable`.
 A failed item does not erase successful reports. Envelope and workspace-selection
 failures reject the whole call.
 
+If all paths select authorized roots with UTF-8 names and the batch spans more
+than one, mcpls returns JSON-RPC error `-32602` with `error.data.code` set to
+`batch_workspace_conflict`.
+
+```json
+{
+  "code": -32602,
+  "message": "batch paths select different workspaces",
+  "data": {
+    "code": "batch_workspace_conflict",
+    "workspaces": [
+      { "workspace_root": "/work/app", "input_indices": [0, 2] },
+      { "workspace_root": "/work/app/android", "input_indices": [1] }
+    ]
+  }
+}
+```
+
+Each group contains the absolute canonical workspace root and the ascending,
+zero-based indices of all inputs that selected it, including duplicates. Use
+those indices to select paths from the original input and submit each group as a
+separate batch. The group order is unspecified. A path-selection failure takes
+precedence and returns the first such error in input order, without conflict data.
+A mixed-root batch returns `workspace_invalid` if a canonical root contains
+non-UTF-8 bytes.
+
 At most four reads, including optional context work, run concurrently. Cancellation
 stops queued reads; runtime invalidation rejects the whole batch. Already-sent
 operations can finish. Batching reduces client calls; it does not guarantee less

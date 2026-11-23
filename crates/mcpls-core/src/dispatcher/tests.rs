@@ -2481,6 +2481,117 @@ async fn diagnostics_batch_preflight_rejects_before_start() {
     dispatcher.shutdown().await;
 }
 
+/// Conflict data partitions every input occurrence after successful selection.
+#[tokio::test]
+async fn diagnostics_batch_reports_workspace_conflicts_after_authorization() {
+    let fixture = Fixture::new(4);
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let main = fixture.main.canonicalize().unwrap();
+    let linked = fixture.linked.canonicalize().unwrap();
+    let main_file = main.join("file.py");
+    let linked_file = linked.join("file.py");
+
+    let conflict = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_paths":[main_file, linked_file, main_file, linked_file, main_file]}),
+    )
+    .await
+    .unwrap_err();
+    let rmcp::ServiceError::McpError(conflict) = conflict else {
+        panic!("expected MCP error, got {conflict:?}");
+    };
+    assert_eq!(conflict.code.0, -32602);
+    assert_eq!(conflict.message, "batch paths select different workspaces");
+    let mut data = conflict.data.unwrap();
+    data["workspaces"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(|group| group["input_indices"][0].as_u64().unwrap());
+    assert_eq!(
+        data,
+        json!({"code":"batch_workspace_conflict", "workspaces":[
+            {"workspace_root":main, "input_indices":[0, 2, 4]},
+            {"workspace_root":linked, "input_indices":[1, 3]}
+        ]})
+    );
+
+    let denied = main.with_file_name("denied.py");
+    let baseline = call(&client, "get_diagnostics", json!({"file_paths":[denied]}))
+        .await
+        .unwrap_err();
+    let rmcp::ServiceError::McpError(baseline) = baseline else {
+        panic!("expected MCP error, got {baseline:?}");
+    };
+    assert_eq!(
+        baseline.data.as_ref().unwrap()["code"],
+        "workspace_not_approved"
+    );
+    for paths in [
+        [&denied, &main_file, &linked_file],
+        [&main_file, &linked_file, &denied],
+    ] {
+        let error = call(&client, "get_diagnostics", json!({"file_paths":paths}))
+            .await
+            .unwrap_err();
+        let rmcp::ServiceError::McpError(error) = error else {
+            panic!("expected MCP error, got {error:?}");
+        };
+        assert_eq!(error, baseline);
+    }
+    assert_eq!(fixture.events(), [] as [Value; 0]);
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+    dispatcher.shutdown().await;
+}
+
+/// An approved alias may resolve to a root that JSON cannot represent exactly.
+#[tokio::test]
+async fn diagnostics_batch_rejects_conflicts_with_non_utf8_roots() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let mut fixture = Fixture::new(4);
+    let root = fixture
+        .main
+        .with_file_name(std::ffi::OsStr::from_bytes(b"non-utf8-\xff"));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("file.py"), "x = 1\n").unwrap();
+    let alias = fixture.main.with_file_name("alias");
+    std::os::unix::fs::symlink(&root, &alias).unwrap();
+    fixture
+        .config
+        .dispatcher
+        .as_mut()
+        .unwrap()
+        .workspaces
+        .push(crate::config::DispatcherEntry {
+            path: alias.clone(),
+            profile: fixture.profile.clone(),
+        });
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let error = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_paths":[fixture.main.join("file.py"), alias.join("file.py")]}),
+    )
+    .await
+    .unwrap_err();
+    let rmcp::ServiceError::McpError(error) = error else {
+        panic!("expected MCP error, got {error:?}");
+    };
+    assert_eq!(error.code.0, -32602);
+    assert_eq!(
+        error.data.unwrap(),
+        json!({"code":"workspace_invalid", "retryable":false})
+    );
+    assert_eq!(fixture.events(), [] as [Value; 0]);
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+    dispatcher.shutdown().await;
+}
+
 /// Batch errors do not erase ordered, duplicate successful file reports.
 #[tokio::test]
 async fn diagnostics_batch_preserves_order_duplicates_and_item_errors() {
