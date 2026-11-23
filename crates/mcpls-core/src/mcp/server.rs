@@ -1394,7 +1394,7 @@ impl McplsServer {
 
     /// Pull diagnostics for one workspace provider.
     #[tool(
-        description = "Pull fresh diagnostics from one server. Dispatcher mode requires workspace_path. directory_path filters before output limits. Reports use zero-based LSP ranges and explain failures.",
+        description = "Pull fresh diagnostics from one server. Dispatcher requires workspace_path. directory_path filters before output limits. Ranges are zero-based.",
         title = "Workspace Diagnostics"
     )]
     async fn get_workspace_diagnostics(

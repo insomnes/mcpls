@@ -1621,14 +1621,20 @@ impl DocumentTracker {
     ///
     /// The open runs on the blocking pool through [`RegularFile::open`], which
     /// owns the non-blocking FIFO and Windows device-name protections (see
-    /// #418 and #442) shared with the config loader. A [`OpenGate::Contained`]
-    /// open goes through [`WorkspaceRoots::open_contained`] instead, which also
-    /// verifies the opened file against the roots (#783).
+    /// #418 and #442) shared with the config loader. An [`OpenGate::Contained`]
+    /// open verifies the opened file against the roots. Exact opens also
+    /// reject a replacement symlink to another file within the roots.
     async fn open_checked(&self, gate: OpenGate<'_>) -> Result<(fs::File, std::fs::Metadata)> {
         let opened = match gate {
-            OpenGate::Contained { roots, path } => {
+            OpenGate::Contained { roots, path, exact } => {
                 let (roots, path) = (roots.clone(), path.clone());
-                tokio::task::spawn_blocking(move || roots.open_contained(&path))
+                tokio::task::spawn_blocking(move || {
+                    if exact {
+                        roots.open_contained_exact(&path)
+                    } else {
+                        roots.open_contained(&path)
+                    }
+                })
             }
             OpenGate::Ungated(path) => {
                 let owned = path.to_path_buf();
@@ -1772,26 +1778,61 @@ impl DocumentTracker {
         line: u32,
         budget: u64,
     ) -> Result<LineRead> {
-        let Ok((file, _meta)) = self.open_checked(OpenGate::Ungated(path)).await else {
+        // The extra byte distinguishes EOF from reaching the read cap.
+        self.read_line_with_gate(OpenGate::Ungated(path), line, budget.saturating_add(1))
+            .await
+    }
+
+    /// Reads source for a workspace diagnostic through an exact contained
+    /// open, with no read past the remaining per-pull budget.
+    pub(crate) async fn read_line_contained(
+        &self,
+        roots: &WorkspaceRoots,
+        path: &WorkspacePath,
+        line: u32,
+        budget: u64,
+    ) -> Result<LineRead> {
+        let gate = OpenGate::Contained {
+            roots,
+            path,
+            exact: true,
+        };
+        self.read_line_with_gate(gate, line, budget).await
+    }
+
+    async fn read_line_with_gate(
+        &self,
+        gate: OpenGate<'_>,
+        line: u32,
+        cap: u64,
+    ) -> Result<LineRead> {
+        let contained = matches!(gate, OpenGate::Contained { .. });
+        let Ok((file, _meta)) = self.open_checked(gate).await else {
             return Ok(LineRead {
                 text: None,
-                bytes_read: OPEN_FAILURE_CHARGE_BYTES,
+                bytes_read: if contained {
+                    1
+                } else {
+                    OPEN_FAILURE_CHARGE_BYTES
+                },
             });
         };
-        let max = self.limits.max_file_size;
-        // `+1` slack on `budget`, same trick `SizeLimit::read_cap` already
-        // applies to `max_file_size`: without it, a read whose remaining
-        // budget exactly equals its target line's byte length (no trailing
-        // newline) is indistinguishable from one truncated by the cap, and
-        // was misreported as truncated (see #474's correctness-gate fix).
-        let cap = max.read_cap().min(budget.saturating_add(1));
+        let cap = self.limits.max_file_size.read_cap().min(cap);
         let mut reader = tokio::io::BufReader::new(file.take(cap));
         let io_err = |e: std::io::Error| Error::FileIo {
-            path: path.to_path_buf(),
+            path: gate.path().to_path_buf(),
             source: e,
         };
 
-        read_nth_line(&mut reader, line, cap).await.map_err(io_err)
+        let mut read = read_nth_line(&mut reader, line, cap)
+            .await
+            .map_err(io_err)?;
+        if contained {
+            // Count bytes read ahead by the buffer, too. Charge one unit for
+            // empty reads so failed line lookups also use the pull's budget.
+            read.bytes_read = cap.saturating_sub(reader.get_ref().limit()).max(1);
+        }
+        Ok(read)
     }
 
     /// Enqueues `didOpen` for `server`, preceded by the `didClose` it still
@@ -2383,6 +2424,7 @@ impl<'a> OpenRequest<'a> {
         OpenGate::Contained {
             roots: self.roots,
             path: self.path,
+            exact: false,
         }
     }
 }
@@ -2390,10 +2432,12 @@ impl<'a> OpenRequest<'a> {
 /// How a document file is opened.
 #[derive(Clone, Copy)]
 enum OpenGate<'a> {
-    /// Opened and verified against the workspace roots.
+    /// Opened and verified against the workspace roots. An exact open keeps
+    /// the canonical path selected during validation.
     Contained {
         roots: &'a WorkspaceRoots,
         path: &'a WorkspacePath,
+        exact: bool,
     },
     /// Opened as named: a path a server reported may legitimately lie outside
     /// the roots.

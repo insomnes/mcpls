@@ -9656,14 +9656,8 @@
   {
     "name": "get_workspace_diagnostics",
     "title": "Workspace Diagnostics",
-    "description": "Pull fresh diagnostics from one server. Dispatcher mode requires workspace_path. directory_path filters before output limits. Reports use zero-based LSP ranges and explain failures.",
+    "description": "Pull fresh diagnostics from one server. Dispatcher requires workspace_path. directory_path filters before output limits. Ranges are zero-based.",
     "inputSchema": {
-      "$defs": {
-        "ServerId": {
-          "description": "Unique identity of a configured LSP server within a workspace.",
-          "type": "string"
-        }
-      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
@@ -9675,8 +9669,8 @@
           ]
         },
         "server": {
-          "$ref": "#/$defs/ServerId",
-          "description": "Configured server name, or its language ID when unnamed."
+          "description": "Configured server name, or its language ID when unnamed.",
+          "type": "string"
         },
         "workspace_path": {
           "type": "string"
@@ -9689,36 +9683,20 @@
     },
     "outputSchema": {
       "$defs": {
-        "DiagnosticCode": {
-          "anyOf": [
-            {
-              "format": "int32",
-              "type": "integer"
-            },
-            {
-              "type": "string"
-            }
-          ]
-        },
-        "ServerId": {
-          "description": "Unique identity of a configured LSP server within a workspace.",
-          "type": "string"
-        },
-        "Status": {
-          "enum": [
-            "complete",
-            "partial",
-            "unsupported",
-            "failed"
-          ],
-          "type": "string"
-        },
         "WorkspaceDiagnostic": {
           "properties": {
             "code": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/DiagnosticCode"
+                  "anyOf": [
+                    {
+                      "format": "int32",
+                      "type": "integer"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
                 },
                 {
                   "type": "null"
@@ -9731,8 +9709,42 @@
             "message": {
               "type": "string"
             },
+            "navigation_position": {
+              "description": "Start in 1-based UTF-16 coordinates.",
+              "properties": {
+                "character": {
+                  "format": "uint32",
+                  "maximum": 1000000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "line": {
+                  "format": "uint32",
+                  "maximum": 1000000,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "line",
+                "character"
+              ],
+              "type": "object"
+            },
             "range": {
-              "$ref": "#/$defs/WorkspaceRange"
+              "properties": {
+                "end": {
+                  "$ref": "#/$defs/WorkspacePosition"
+                },
+                "start": {
+                  "$ref": "#/$defs/WorkspacePosition"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
             },
             "severity": {
               "format": "uint32",
@@ -9766,21 +9778,6 @@
           "required": [
             "line",
             "character"
-          ],
-          "type": "object"
-        },
-        "WorkspaceRange": {
-          "properties": {
-            "end": {
-              "$ref": "#/$defs/WorkspacePosition"
-            },
-            "start": {
-              "$ref": "#/$defs/WorkspacePosition"
-            }
-          },
-          "required": [
-            "start",
-            "end"
           ],
           "type": "object"
         }
@@ -9825,10 +9822,16 @@
           ]
         },
         "server": {
-          "$ref": "#/$defs/ServerId"
+          "type": "string"
         },
         "status": {
-          "$ref": "#/$defs/Status"
+          "enum": [
+            "complete",
+            "partial",
+            "unsupported",
+            "failed"
+          ],
+          "type": "string"
         },
         "truncated": {
           "type": "boolean"

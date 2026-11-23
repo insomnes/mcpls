@@ -1021,7 +1021,8 @@ async fn workspace_diagnostics_selects_one_provider_and_filters_its_report() {
         json!({
             "server":"ty-fixture", "status":"complete","truncated":false,
             "position_encoding":"utf-8",
-            "diagnostics":[{"file_path":allowed,"message":"in scope","range":range,"code":11}]
+            "diagnostics":[{"file_path":allowed,"message":"in scope","range":range,"code":11,
+                "navigation_position":{"line":1,"character":1}}]
         })
     );
     let events = fixture.events();
@@ -1064,6 +1065,79 @@ async fn workspace_diagnostics_selects_one_provider_and_filters_its_report() {
         assert!(retained.iter().all(|d| d["message"] == "small"));
         assert!(result.to_string().len() <= 131_072);
     }
+
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
+/// The returned UTF-16 start navigates to the original UTF-8 provider column.
+#[tokio::test]
+async fn workspace_diagnostic_start_can_be_copied_into_hover() {
+    let fixture = Fixture::new(4);
+    let path = fixture.main.join("file.py");
+    std::fs::write(&path, "\"\"\"\né😀 token\n\"\"\"\n").unwrap();
+    let diagnostic = |character, message| {
+        json!({
+            "range":{"start":{"line":1,"character":character},"end":{"line":1,"character":character}},
+            "message":message
+        })
+    };
+    let report = json!({"items":[{
+        "uri":crate::bridge::path_to_uri(&path).unwrap(),
+        "version":null,"kind":"full",
+        "items":[diagnostic(1, "inside a character"), diagnostic(20, "past line end"), diagnostic(7, "token")]
+    }]});
+    std::fs::write(
+        fixture.main.join(".workspace-diagnostics.json"),
+        report.to_string(),
+    )
+    .unwrap();
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let result = call(
+        &client,
+        "get_workspace_diagnostics",
+        json!({"server":"python","workspace_path":fixture.main}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "complete");
+    assert_eq!(result["position_encoding"], "utf-8");
+    let diagnostics = result["diagnostics"].as_array().unwrap();
+    assert_eq!(diagnostics.len(), 3);
+    for (actual, raw) in diagnostics
+        .iter()
+        .zip(report["items"][0]["items"].as_array().unwrap())
+    {
+        assert_eq!(actual["range"], raw["range"]);
+        assert_eq!(actual["message"], raw["message"]);
+    }
+    assert!(diagnostics[0].get("navigation_position").is_none());
+    assert!(diagnostics[1].get("navigation_position").is_none());
+    let finding = &diagnostics[2];
+    let position = &finding["navigation_position"];
+    assert_eq!(position, &json!({"line":2,"character":5}));
+    assert!(
+        fixture
+            .events()
+            .iter()
+            .all(|event| event["method"] != "textDocument/didOpen")
+    );
+
+    call(
+        &client,
+        "get_hover",
+        json!({"file_path":finding["file_path"],"line":position["line"],"character":position["character"]}),
+    )
+    .await
+    .unwrap();
+    let events = fixture.events();
+    let hover = events
+        .iter()
+        .find(|event| event["method"] == "textDocument/hover")
+        .unwrap();
+    assert_eq!(hover["params"]["position"], json!({"line":1,"character":7}));
 
     dispatcher.shutdown().await;
     client.cancel().await.unwrap();

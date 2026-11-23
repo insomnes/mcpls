@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sessions. Set `MCPLS_USAGE=0` to disable collection.
 - Add `get_workspace_diagnostics` to pull a fresh, bounded diagnostic report
   from one configured server, including diagnostics for unopened files.
+- Include an optional `navigation_position` for direct navigation from workspace
+  diagnostics.
 - Explain empty workspace symbol searches and show how to recover when
   TypeScript has no project for a fileless search.
 

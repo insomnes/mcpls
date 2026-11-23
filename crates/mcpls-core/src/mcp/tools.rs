@@ -900,6 +900,7 @@ pub struct WorkspaceDiagnosticsParams {
     /// Absolute path to an existing authorized directory.
     pub directory_path: Option<PathBuf>,
     /// Configured server name, or its language ID when unnamed.
+    #[schemars(with = "String")]
     pub server: crate::config::ServerId,
 }
 

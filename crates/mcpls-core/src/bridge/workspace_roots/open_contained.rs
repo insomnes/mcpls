@@ -49,7 +49,13 @@ impl WorkspaceRoots {
     /// [`Error::PathOutsideWorkspace`] when the opened file is not under a
     /// root.
     pub(crate) fn open_contained(&self, path: &WorkspacePath) -> Result<RegularFile, Error> {
-        self.open_contained_with(path, || {})
+        self.open_contained_with(path, false, || {})
+    }
+
+    /// Opens a canonical source path without accepting a replacement symlink
+    /// to another file in the workspace.
+    pub(crate) fn open_contained_exact(&self, path: &WorkspacePath) -> Result<RegularFile, Error> {
+        self.open_contained_with(path, true, || {})
     }
 }
 
@@ -150,12 +156,17 @@ mod platform {
         pub(super) fn open_contained_with(
             &self,
             path: &WorkspacePath,
+            exact: bool,
             after_open: impl FnOnce(),
         ) -> Result<RegularFile, Error> {
-            let mut beneath = self.open_under_root(path, open_beneath)?;
-            if matches!(beneath, Beneath::Unsupported) {
-                beneath = self.open_under_root(path, open_walking)?;
-            }
+            let beneath = if exact {
+                self.open_under_root(path, open_walking)?
+            } else {
+                match self.open_under_root(path, open_beneath)? {
+                    Beneath::Unsupported => self.open_under_root(path, open_walking)?,
+                    beneath => beneath,
+                }
+            };
             let file = regular_from(path, beneath)?;
             after_open();
             let actual =
@@ -164,8 +175,9 @@ mod platform {
                     file_io(path, source)
                 })?;
             require_linked(path, &file)?;
-            self.contains_canonical(&actual)
-                .ok_or_else(|| outside(path))?;
+            if !self.contains_canonical(&actual) || (exact && actual != path.as_path()) {
+                return Err(outside(path));
+            }
             Ok(file)
         }
     }
@@ -185,6 +197,7 @@ mod platform {
         pub(super) fn open_contained_with(
             &self,
             path: &WorkspacePath,
+            exact: bool,
             after_open: impl FnOnce(),
         ) -> Result<RegularFile, Error> {
             let beneath = self.open_under_root(path, open_walking)?;
@@ -194,8 +207,9 @@ mod platform {
                 rustix::fs::getpath(file.file()).map_err(|errno| file_io(path, errno.into()))?;
             let actual = Path::new(std::ffi::OsStr::from_bytes(raw.to_bytes()));
             require_linked(path, &file)?;
-            self.contains_canonical(actual)
-                .ok_or_else(|| outside(path))?;
+            if !self.contains_canonical(actual) || (exact && actual != path.as_path()) {
+                return Err(outside(path));
+            }
             Ok(file)
         }
     }
@@ -215,6 +229,7 @@ mod platform {
         pub(super) fn open_contained_with(
             &self,
             path: &WorkspacePath,
+            _exact: bool,
             after_open: impl FnOnce(),
         ) -> Result<RegularFile, Error> {
             let beneath = self.open_under_root(path, open_walking)?;
@@ -281,6 +296,7 @@ mod platform {
         pub(super) fn open_contained_with(
             &self,
             path: &WorkspacePath,
+            _exact: bool,
             after_open: impl FnOnce(),
         ) -> Result<RegularFile, Error> {
             let _pins = self.pin_ancestors(path)?;
@@ -541,7 +557,7 @@ mod tests {
         std::fs::write(&file, "inside").unwrap();
         let path = validated(&roots, file);
 
-        let result = roots.open_contained_with(&path, || {
+        let result = roots.open_contained_with(&path, false, || {
             std::fs::rename(base.join("ws/sub"), base.join("out/sub")).unwrap();
         });
 
@@ -556,7 +572,8 @@ mod tests {
         std::fs::write(&file, "inside").unwrap();
         let path = validated(&roots, file.clone());
 
-        let result = roots.open_contained_with(&path, || std::fs::remove_file(&file).unwrap());
+        let result =
+            roots.open_contained_with(&path, false, || std::fs::remove_file(&file).unwrap());
 
         assert_matches!(result, Err(Error::FileIo { .. }));
     }
@@ -844,7 +861,7 @@ mod tests {
         let path = validated(&roots, file.clone());
         let pipe = PipeServer::start("wof-swap");
 
-        let result = roots.open_contained_with(&path, || {
+        let result = roots.open_contained_with(&path, false, || {
             std::fs::rename(&file, base.join("ws/sub/a.old")).unwrap();
             std::os::windows::fs::symlink_file(&pipe.name, &file).unwrap();
         });

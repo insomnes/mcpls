@@ -8,7 +8,12 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::Translator;
-use crate::bridge::{ClientPath, WorkspacePath, uri_to_path};
+use super::dto::{MAX_POSITION_VALUE, Position};
+use super::encoding_ctx::line_read_budget;
+use crate::bridge::encoding::{PositionEncoding, ServerColumn};
+use crate::bridge::{
+    ClientPath, DocumentTracker, Utf16Column, WorkspacePath, WorkspaceRoots, uri_to_path,
+};
 use crate::config::ServerId;
 use crate::error::{Error, Result};
 use crate::redaction::Redactions;
@@ -19,6 +24,7 @@ const MAX_BYTES: usize = 131_072;
 
 #[derive(Clone, Copy, JsonSchema, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[schemars(inline)]
 enum Status {
     Complete,
     Partial,
@@ -90,13 +96,24 @@ impl From<lsp_types::Position> for WorkspacePosition {
 }
 
 #[derive(JsonSchema, Serialize)]
+#[schemars(inline)]
 struct WorkspaceRange {
     start: WorkspacePosition,
     end: WorkspacePosition,
 }
 
 #[derive(JsonSchema, Serialize)]
+#[schemars(inline)]
+struct NavigationPosition {
+    #[schemars(range(min = 1, max = MAX_POSITION_VALUE))]
+    line: u32,
+    #[schemars(range(min = 1, max = MAX_POSITION_VALUE))]
+    character: u32,
+}
+
+#[derive(JsonSchema, Serialize)]
 #[serde(untagged)]
+#[schemars(inline)]
 enum DiagnosticCode {
     Number(i32),
     Text(String),
@@ -107,6 +124,10 @@ struct WorkspaceDiagnostic {
     file_path: String,
     message: String,
     range: WorkspaceRange,
+    /// Start in 1-based UTF-16 coordinates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "NavigationPosition")]
+    navigation_position: Option<NavigationPosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     severity: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -131,6 +152,7 @@ impl WorkspaceDiagnostic {
                 start: start.into(),
                 end: end.into(),
             },
+            navigation_position: None,
             severity: item.severity.map(u32::from),
             code: item.code.map(|code| match code {
                 Code::Int(number) => DiagnosticCode::Number(number),
@@ -143,8 +165,73 @@ impl WorkspaceDiagnostic {
     }
 }
 
+struct DiagnosticSource<'a> {
+    tracker: &'a DocumentTracker,
+    roots: &'a WorkspaceRoots,
+    encoding: Option<PositionEncoding>,
+    bytes_remaining: u64,
+}
+
+impl DiagnosticSource<'_> {
+    async fn navigation_position(
+        &mut self,
+        path: &WorkspacePath,
+        start: &WorkspacePosition,
+        last_line: &mut Option<(u32, Option<String>)>,
+    ) -> Option<NavigationPosition> {
+        let line = start.line.checked_add(1)?;
+        if line > MAX_POSITION_VALUE {
+            return None;
+        }
+        let column = match (self.encoding, start.character) {
+            (_, 0) => 0,
+            (Some(PositionEncoding::Utf16), column) => column,
+            (Some(encoding), column) => {
+                if last_line
+                    .as_ref()
+                    .is_none_or(|(line, _)| *line != start.line)
+                {
+                    let text = self.read_line(path, start.line).await;
+                    *last_line = Some((start.line, text));
+                }
+                let text = last_line.as_ref()?.1.as_deref()?;
+                let byte = ServerColumn::new(column, encoding)
+                    .byte_offset_in(text)
+                    .ok()?;
+                Utf16Column::at_byte(text, byte).ok()?.get()
+            }
+            (None, _) => return None,
+        };
+        let position = Position::from_client(line, column.checked_add(1)?).ok()?;
+        Some(NavigationPosition {
+            line: position.line().get(),
+            character: position.character().get(),
+        })
+    }
+
+    async fn read_line(&mut self, path: &WorkspacePath, line: u32) -> Option<String> {
+        if self.bytes_remaining == 0 {
+            return None;
+        }
+        // A workspace pull may describe an unopened file or a newer disk
+        // version than the tracker has sent to a provider.
+        let Ok(read) = self
+            .tracker
+            .read_line_contained(self.roots, path, line, self.bytes_remaining)
+            .await
+        else {
+            // A mid-read error can leave the actual byte count unknown.
+            self.bytes_remaining = 0;
+            return None;
+        };
+        self.bytes_remaining = self.bytes_remaining.saturating_sub(read.bytes_read);
+        read.text
+    }
+}
+
 #[derive(JsonSchema, Serialize)]
 pub struct WorkspaceDiagnosticsReport {
+    #[schemars(with = "String")]
     server: ServerId,
     status: Status,
     truncated: bool,
@@ -247,6 +334,15 @@ impl Translator {
         if bytes > MAX_BYTES {
             return Ok(None);
         }
+        let mut source = DiagnosticSource {
+            tracker: &self.document_tracker,
+            roots: &self.workspace_roots,
+            encoding: report
+                .position_encoding
+                .as_deref()
+                .and_then(PositionEncoding::from_lsp),
+            bytes_remaining: line_read_budget(self.document_tracker.limits()),
+        };
         for document in response.items {
             let (uri, items) = match document {
                 WorkspaceDocumentDiagnosticReport::WorkspaceFullDocumentDiagnosticReport(item) => {
@@ -265,20 +361,30 @@ impl Translator {
             if directory.is_some_and(|directory| !path.as_path().starts_with(directory.as_path())) {
                 continue;
             }
-            let (Some(items), Some(path)) = (items, path.as_path().to_str()) else {
+            let (Some(items), Some(file_path)) = (items, path.as_path().to_str()) else {
                 // An unchanged report has no previous result in a fresh pull.
                 report.status = Status::Partial;
                 continue;
             };
+            let mut last_line = None;
             for item in items {
                 if report.diagnostics.len() == MAX_DIAGNOSTICS {
                     report.truncated = true;
                     break;
                 }
-                let Some(diagnostic) = WorkspaceDiagnostic::from_lsp(path, item, redactions) else {
+                let Some(mut diagnostic) =
+                    WorkspaceDiagnostic::from_lsp(file_path, item, redactions)
+                else {
                     report.status = Status::Partial;
                     continue;
                 };
+                if diagnostic.message.len() > MAX_BYTES.saturating_sub(bytes) {
+                    report.truncated = true;
+                    continue;
+                }
+                diagnostic.navigation_position = source
+                    .navigation_position(&path, &diagnostic.range.start, &mut last_line)
+                    .await;
                 let next_bytes = bytes
                     .saturating_add(serde_json::to_vec(&diagnostic)?.len())
                     .saturating_add(usize::from(!report.diagnostics.is_empty()));

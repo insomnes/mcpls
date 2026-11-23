@@ -14,7 +14,8 @@ In this chapter you learn how mcpls converts positions between MCP and LSP, and 
 | First column | 1 | 0 |
 | Column unit | UTF-16 code units | The encoding negotiated with the server |
 
-All conversions go through one module, so the off-by-one adjustment is never repeated in a tool.
+Workspace diagnostic reports include the original LSP range and, when
+available, a separate [MCP navigation position](../tools/diagnostics.md#get_workspace_diagnostics).
 
 ## Why encoding matters
 
@@ -45,6 +46,10 @@ When a column cannot be converted exactly, the result is still returned and is m
 | `"response"` | Only returned `character` offsets may be inexact; the result describes the symbol you asked about | Keep the result, treat columns as approximate |
 
 Causes include an exhausted disk-read budget, an unresolvable path reported by the server, an oversized file, invalid UTF-8, a line past the end of the file, and a column inside a multi-unit character. Column 1 and columns past the end of a line never trigger the flag; the latter clamp to the end of the line.
+
+Workspace diagnostic navigation positions use authorized disk text when a
+column needs conversion, subject to the same per-response budget. An
+unconvertible start leaves the finding's raw range available.
 
 ## What's Next
 

@@ -143,6 +143,7 @@ The provider still receives a workspace-wide request.
         "start": { "line": 0, "character": 11 },
         "end": { "line": 0, "character": 12 }
       },
+      "navigation_position": { "line": 1, "character": 12 },
       "severity": 1,
       "code": "invalid-assignment"
     }
@@ -150,7 +151,21 @@ The provider still receives a workspace-wide request.
 }
 ```
 
-Ranges use zero-based LSP coordinates and the reported column encoding.
+The raw `range` uses zero-based LSP coordinates and the report's
+`position_encoding`. The optional `navigation_position` gives the same start
+in 1-based lines and 1-based UTF-16 code units. To call `get_hover` or
+`get_definition`, copy `file_path`, `navigation_position.line` and
+`navigation_position.character` directly into the tool arguments.
+
+```json
+{ "file_path": "/work/app/src/bad.py", "line": 1, "character": 12 }
+```
+
+The position may be absent if the start cannot be converted exactly, source
+text is unavailable or exceeds a read limit, or a coordinate is outside the
+tool's input range. The finding still includes its raw range. Navigation
+coordinates describe the source at conversion time.
+
 Optional severity is the LSP number from 1 (error) to 4 (hint). The optional
 code can be a string or integer. mcpls returns canonical workspace file paths
 and omits related locations and opaque diagnostic data.
@@ -175,7 +190,8 @@ handling path and do not appear in the result.
 | `unknown` | No | Inspect the provider logs before retrying. This includes replies that mcpls cannot decode. |
 
 The structured response retains at most 256 diagnostics and 131072 compact
-UTF-8 JSON bytes. A diagnostic that exceeds the remaining byte budget is omitted.
+UTF-8 JSON bytes, including navigation coordinates. A diagnostic that exceeds
+the remaining byte budget is omitted.
 Workspace-selection and input errors still return MCP errors. In standalone
 mode, retry if the provider is still initializing (`-32051`, `ServerInitializing`).
 In dispatcher mode, provider startup can return the MCP error

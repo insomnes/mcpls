@@ -58,7 +58,12 @@ Position-based tools use two integers:
 
 Range tools take `start_line`, `start_character`, `end_line` and `end_character` the same way. The end line must exist in the file.
 
-Positions are 1-based everywhere, so `0` is invalid. A flat `line` or `character` of `0`, or above 1,000,000, is rejected with `-32602` before any server is asked. Inside a nested object, such as the `range` of a call or type hierarchy `item` you pass back, a `0` fails deserialization instead and the error text comes from the parser, not from mcpls.
+A flat `line` or `character` of `0`, or above 1,000,000, is rejected with `-32602` before any server is asked. Inside a nested object, such as the `range` of a call or type hierarchy `item` you pass back, a `0` fails deserialization.
+
+[`get_workspace_diagnostics`](diagnostics.md#get_workspace_diagnostics) returns
+zero-based provider ranges in the report's `position_encoding`. To navigate,
+copy the finding's `file_path` and the fields of its optional
+`navigation_position` into the position-based tool.
 
 ### Addressing a symbol by name
 

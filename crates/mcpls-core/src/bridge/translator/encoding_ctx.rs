@@ -24,7 +24,7 @@ use crate::util::lock_std;
 /// response naming enough distinct lines could still add up to an unbounded
 /// amount of scanning even with that cache and
 /// [`super::navigation::MAX_NORMALIZED_LOCATIONS`]'s count cap in place (see
-/// #474). Every conversion that reaches disk goes through [`read_line_text`],
+/// #474). Every `EncodingCtx` conversion that reaches disk goes through [`read_line_text`],
 /// so charging one budget there caps every `EncodingCtx`-mediated handler
 /// uniformly.
 ///
@@ -51,7 +51,7 @@ const DEFAULT_FILE_SIZE: NonZeroU64 = SizeLimit::DEFAULT
 /// An unlimited `max_file_size` disables the per-file limit, not the I/O
 /// budget: it falls back to the multiple of [`SizeLimit::DEFAULT`]. The result
 /// never exceeds [`LINE_READ_BUDGET_CEILING`].
-const fn line_read_budget(limits: ResourceLimits) -> u64 {
+pub(super) const fn line_read_budget(limits: ResourceLimits) -> u64 {
     let basis = match limits.max_file_size.get() {
         Some(max) => max.get(),
         None => DEFAULT_FILE_SIZE.get(),
