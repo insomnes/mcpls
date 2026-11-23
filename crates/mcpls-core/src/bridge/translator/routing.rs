@@ -57,7 +57,7 @@ impl PreparedDocument {
         &self.path
     }
 
-    pub(super) fn take_source_revision(&mut self) -> Option<String> {
+    pub(super) const fn take_source_revision(&mut self) -> Option<String> {
         self.source_revision.take()
     }
 }
