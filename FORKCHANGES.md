@@ -57,7 +57,11 @@ This fork is version `0.10.0+insomnes.1`. It merges the complete upstream
   a daily rollup. Calls without a unique eligible workspace use `unattributed`.
   Set `MCPLS_USAGE=0` before startup to disable collection for that process.
   See [Local MCP Tool Usage](book/src/reference/tool-usage.md) for the stored fields and queries.
-- Shared HTTP workspaces, workspace isolation, Watchman, call graphs, bounded navigation and edit previews, private local feedback, and both tool profiles are retained. The static agent and full profiles expose 37 and 40 tools respectively. The unprefixed catalogue allows 170000 compact bytes total, 9000 per tool, and 35000 for schema descriptions.
+- Shared HTTP workspaces, workspace isolation, Watchman, call graphs, bounded
+  navigation and edit previews, private local feedback, and both tool profiles
+  are retained. See [Tool catalog](book/src/tools/overview.md#tool-catalog) for
+  mode and profile differences. The unprefixed catalog allows 170000 compact
+  bytes total, 9000 per tool, and 35000 for schema descriptions.
 
 ## Navigation source options
 

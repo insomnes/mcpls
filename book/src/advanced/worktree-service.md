@@ -103,7 +103,10 @@ File selection limits `language` coverage to the detected language. Tools with `
 
 No operation selects a workspace from the daemon's current directory, the previous request, or MCP roots. MCP roots are optional hints and grant no approval. A returned external dependency location remains marked according to the normal `out_of_workspace` behavior. That result does not authorize a later standalone source request outside approved roots.
 
-The catalog is fixed by daemon mode, tool profile, and prefix. Dispatcher mode adds `get_workspace_status`: 37 agent tools or 40 full tools. Static mode exposes 36 agent tools or 39 full tools. Discovery and eviction do not alter these catalogs.
+Dispatcher mode adds `get_workspace_status` in both tool profiles. Workspace
+discovery and eviction leave the catalog fixed. Use MCP `tools/list` for the
+exact names, including any configured prefix.
+See [Tool catalog](../tools/overview.md#tool-catalog).
 
 ## Status and lifecycle
 

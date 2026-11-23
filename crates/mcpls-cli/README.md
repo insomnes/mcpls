@@ -39,7 +39,7 @@ Rust projects work with no configuration. For other languages, see [Minimal Conf
 
 ## Features
 
-- 37 default tools (40 with the full profile): hover, definition, references, diagnostics, rename, code actions, call and type hierarchies, selection and folding ranges, and more
+- MCP tools for hover, definitions, references, diagnostics, rename, code actions, and call and type hierarchies. Use `tools/list` to see the names for the connected mode and profile.
 - Symbol-name addressing, `get_tool_support` discovery and `restart_server`
 - Several language servers at once, started concurrently and stopped with mcpls, with graceful degradation
 - stdio transport by default; optional HTTP transport behind the `transport-http` feature

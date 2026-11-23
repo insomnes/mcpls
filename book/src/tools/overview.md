@@ -6,6 +6,24 @@ In this chapter you learn the conventions every mcpls tool shares: how code is a
 
 - A [connected client](../getting-started/connect-client.md).
 
+## Tool catalog
+
+Use MCP `tools/list` to get the exact tool names and schemas for the connected
+instance. The catalog is fixed for its mode, profile, and prefix. A configured
+`[mcp].tool_prefix` changes every listed name, for example to
+`billing_get_hover`.
+
+The default `[mcp].tool_profile = "agent"` includes the navigation, diagnostics,
+and refactoring tools below. Set `tool_profile = "full"` to add
+`get_folding_ranges`, `get_selection_ranges`, and standalone
+`prepare_type_hierarchy`. Other profile values are rejected. Shared tools have
+the same schemas in both profiles.
+
+Only [dispatcher mode](../advanced/worktree-service.md) exposes
+`get_workspace_status`, in both profiles. A tool can appear in the catalog even
+when the selected language server cannot perform it. Check
+[`get_tool_support`](server-control.md#get_tool_support) for provider support.
+
 ## Tools at a glance
 
 | Task | Tools |
@@ -15,15 +33,9 @@ In this chapter you learn the conventions every mcpls tool shares: how code is a
 | [Refactor](refactoring.md) | `rename_symbol`, `preview_file_move`, `get_code_actions` |
 | [Hierarchies and navigation](hierarchies.md) | `go_to_implementation`, `go_to_type_definition`, `go_to_declaration`, `get_incoming_calls`, `get_outgoing_calls`, `get_call_graph`, `prepare_type_hierarchy`, `get_supertypes`, `get_subtypes` |
 | [Manage feedback](#local-feedback) | `feedback_add`, `feedback_list`, `feedback_resolve`, `feedback_reopen` |
-| [Monitor and control servers](server-control.md) | `get_server_logs`, `get_server_messages`, `get_tool_support`, `restart_server` |
+| [Monitor and control servers](server-control.md) | `get_server_logs`, `get_server_messages`, `get_tool_support`, `restart_server`, `get_workspace_status` (dispatcher only) |
 
 `feedback_add` appends explicit feedback to local storage. `feedback_resolve` and `feedback_reopen` update its local resolution state. `restart_server` stops and starts language server processes. Other tools are read-only. Tools that produce edits (`rename_symbol`, `preview_file_move`, `format_document`, `format_range`, `get_code_actions`) return them without applying them.
-
-If you set `mcp.tool_prefix`, every name above gains the prefix, as in `{tool_prefix}_get_hover`.
-
-The table includes full-profile-only tools: `get_folding_ranges`, `get_selection_ranges`, and `prepare_type_hierarchy`.
-
-The default `[mcp].tool_profile = "agent"` exposes 37 tools. Set `tool_profile = "full"` to restore all 40 tools, including `get_folding_ranges`, `get_selection_ranges`, and `prepare_type_hierarchy`. Other values are rejected. The catalog is fixed for the session; tools remain visible when a selected server lacks the required capability. `tools/list`, dispatch, and `get_tool_support` use the same catalog and configured prefix. Shared tool schemas are identical in both profiles.
 
 ## Choose the smallest useful answer
 

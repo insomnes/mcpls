@@ -152,7 +152,9 @@ Here `pylsp` answers `get_diagnostics` and `get_cached_diagnostics`, and `pyrigh
 
 ## Customize how mcpls introduces itself
 
-The default `[mcp].tool_profile = "agent"` exposes 37 tools. Set `tool_profile = "full"` to restore all 40 tools, including `get_folding_ranges`, `get_selection_ranges`, and `prepare_type_hierarchy`. Other values are rejected. The catalog is fixed for the session; tools remain visible when a selected server lacks the required capability. `tools/list`, dispatch, and `get_tool_support` use the same catalog and configured prefix. Shared tool schemas are identical in both profiles.
+Set `[mcp].tool_profile` to `full` to add folding ranges, selection ranges, and
+standalone type preparation to the default `agent` profile. See the
+[tool catalog](../tools/overview.md#tool-catalog) for discovery and mode details.
 
 The `[mcp]` section changes the text and tool names clients see. Use `tool_prefix` when you run several mcpls instances in one client:
 

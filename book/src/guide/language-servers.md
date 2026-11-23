@@ -137,4 +137,4 @@ Not every server supports every tool. rust-analyzer advertises neither type hier
 
 ## What's Next
 
-Now tour [what the 37 default tools (40 with the full profile) can do](../tools/overview.md).
+See the [tools overview](../tools/overview.md) for available operations.

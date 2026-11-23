@@ -20,6 +20,50 @@ metadata:
 
 # mcpls
 
+## Choose a tool
+
+| Question | Focused request |
+|---|---|
+| Which functions or methods are in this file? | `get_document_outline` with the absolute `file_path`, the provider's `kind_filter`, and a small `limit`. |
+| Where is a handler with a known name fragment? | Outline `query`, optionally combined with its reported kind. |
+| What is the source of this known declaration? | `get_symbol_context` with `sections:["source"]`, in direct mode. |
+| What is its type or documentation? | `get_hover`, or context with `sections:["hover"]`. |
+| What calls this function directly? | `get_incoming_calls` at its declaration. |
+| What does it call directly? | `get_outgoing_calls`, or context with `sections:["outgoing_calls"]`. |
+| What are its source and type together? | One context request; the defaults are source plus hover. |
+| Where does this use point lead? | `get_definition` for locations, or context with `resolve:"definition"` for selected definition context. |
+| Where are a few exact occurrences? | `get_references` in default `locations` mode; no preliminary files query. |
+| Which file should I inspect next? | References with `mode:"files"` to compare reported counts per file. |
+
+See [navigation details](#choose-a-navigation-request) for input examples and
+[Tools Overview](https://github.com/insomnes/mcpls/blob/local-patches-0.10/book/src/tools/overview.md)
+for tool parameters.
+
+## Tool catalog
+
+Use MCP `tools/list` on the connected instance to get the exact names for its
+mode and profile. With `[mcp].tool_prefix` set, use the returned names, such as
+`billing_get_hover`.
+
+The default `[mcp].tool_profile = "agent"` includes the tools in the table.
+Set `tool_profile = "full"` to add `get_folding_ranges`, `get_selection_ranges`,
+and standalone `prepare_type_hierarchy`. Only dispatcher mode exposes
+`get_workspace_status`, in both profiles.
+
+A listed tool can lack support from the selected language server. Use
+`get_tool_support` for provider capability information.
+
+## Local tool usage
+
+Run the [read-only SQLite query](https://github.com/insomnes/mcpls/blob/local-patches-0.10/book/src/reference/tool-usage.md#query-the-history)
+to inspect recorded calls by time bucket, workspace, unprefixed tool name, and
+outer MCP outcome. Each call that reaches the handler counts once. The total
+and maximum durations are elapsed handler times in microseconds.
+
+A `get_workspace_diagnostics` call can return an ordinary MCP result with
+`status: "failed"` in the report. The usage row records `success` because the
+handler returned an ordinary result. Check the report to assess the provider.
+
 ## Purpose
 
 mcpls is a single Rust binary that bridges the Model Context Protocol (MCP) to the
@@ -35,12 +79,6 @@ identifiers and command arguments are returned unmodified.
 
 This skill covers focused code navigation and operating the **binary**: installing it, choosing CLI flags and
 environment variables, registering it with an MCP client, and writing `mcpls.toml`.
-For the complete MCP tool and parameter reference, see
-[Tools Reference](https://bug-ops.github.io/mcpls/tools/overview.html).
-If the bridge is configured with `mcp.tool_prefix`, every tool name listed there gains
-that prefix (`{tool_prefix}_{tool}`).
-
-The default `[mcp].tool_profile = "agent"` exposes 37 tools. Set `tool_profile = "full"` to restore all 40 tools, including `get_folding_ranges`, `get_selection_ranges`, and `prepare_type_hierarchy`. Other values are rejected. The catalog is fixed for the session; tools remain visible when a selected server lacks the required capability. `tools/list`, dispatch, and `get_tool_support` use the same catalog and configured prefix. Shared tool schemas are identical in both profiles.
 
 `rename_symbol` resolves a name or position and prepares on the rename server when supported.
 Its `proposed` result includes the queried `position`, `preparation`, and `changes`.
@@ -137,18 +175,6 @@ establish missing support. For temporary initialization/indexing errors, allow
 at most two retries after short waits, following retry hints within the task
 budget. Then use an available fallback and state the limitation. Do not retry an
 unsupported operation or restart a server without authority.
-
-| Question | Focused request |
-|---|---|
-| Which functions or methods are in this file? | `get_document_outline` with the provider's `kind_filter` and a small page. |
-| Where is a handler with a known name fragment? | Outline `query`, optionally combined with its reported kind. |
-| What is the source of this known declaration? | `get_symbol_context` with `sections:["source"]`, in direct mode. |
-| What is its type or documentation? | `get_hover`, or context with `sections:["hover"]`. |
-| What does it call directly? | `get_outgoing_calls`, or context with `sections:["outgoing_calls"]`. |
-| What are its source and type together? | One context request; the defaults are source plus hover. |
-| Where does this use point lead? | `get_definition` for locations, or context with `resolve:"definition"` for selected definition context. |
-| Where are a few exact occurrences? | `get_references` in default `locations` mode; no preliminary files query. |
-| Which file should I inspect next? | References with `mode:"files"` to compare reported counts per file. |
 
 For a Neovim-style Lua module, list provider-reported functions:
 

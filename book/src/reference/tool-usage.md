@@ -37,13 +37,21 @@ The time bucket reflects when the call completed or stopped. Outcomes are
 `isError: true`, `protocol_error` for outer MCP errors, and `stopped` for
 cancellation or transport shutdown before the handler finished.
 
+For example, when [`get_workspace_diagnostics`](../tools/diagnostics.md#get_workspace_diagnostics)
+returns an ordinary MCP result with `status: "failed"` inside the report, mcpls
+records `success`. The report status describes the provider's diagnostic result.
+The usage outcome describes the outer MCP call.
+
 ## Query the history
 
 Open the database with a SQLite client. For example, on Linux with the
 default state directory, run `sqlite3 -readonly ~/.local/state/mcpls/usage.sqlite`.
 
 Use `usage_hourly` to inspect the last 24 UTC hours, including the current
-hour.
+hour. Each row groups one workspace, tool, and outer outcome for one hour.
+`call_count` counts handler invocations. `total_duration_us` sums their elapsed
+handler times, and `max_duration_us` gives the longest of those times.
+Both duration fields use microseconds.
 
 ```sql
 SELECT datetime(hour_utc, 'unixepoch') AS hour_utc,

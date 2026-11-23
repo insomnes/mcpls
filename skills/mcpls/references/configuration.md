@@ -7,16 +7,15 @@ and [Complete Examples](https://bug-ops.github.io/mcpls/reference/config.html#co
 
 ## `[mcp]` fields
 
-Overrides the text mcpls reports about itself over MCP; every field is optional and
-independent, defaulting to mcpls's built-in text when omitted. `serverInfo.name`,
-`version`, and `website_url` are not configurable here.
+Controls the MCP catalog and server information. All fields are optional.
+`serverInfo.name`, `version`, and `website_url` are fixed.
 
 | Field | Type | Default | Max size | Notes |
 |---|---|---|---|---|
 | `title` | string | `"MCPLS - MCP to LSP Bridge"` | 128 bytes | Overrides `serverInfo.title`. |
 | `description` | string | crate's `Cargo.toml` description | 1024 bytes | Overrides `serverInfo.description`. |
 | `instructions` | string | built-in capability blurb | 4096 bytes | **Replaces** `ServerInfo.instructions` entirely — does not append to the built-in text. Read it at connection time instead of assuming the built-in blurb; see the note below. |
-| `tool_profile` | `"agent"` or `"full"` | `"agent"` | — | Static catalog: 37 default tools; `full` restores folding, selection ranges and standalone type preparation (40 tools). |
+| `tool_profile` | `"agent"` or `"full"` | `"agent"` | — | `full` adds folding ranges, selection ranges, and standalone type preparation. See [Tool catalog](../SKILL.md#tool-catalog). |
 | `tool_prefix` | string | unprefixed tool names | 32 bytes | Prefixes every tool name with `{tool_prefix}_`, so a client running multiple mcpls bridges can tell their tools apart. Charset `[A-Za-z0-9_-]`, must start/end with a letter or digit. |
 
 Limits are UTF-8 bytes, not characters, and apply to the raw configured string,
