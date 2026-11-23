@@ -591,6 +591,7 @@ impl McplsServer {
                         Parameters(super::super::tools::FilteredCallHierarchyCallsParams {
                             target: CallHierarchyCallsParams::Target(pos.clone().into()),
                             call_path_filter: params.call_path_filter.clone(),
+                            include_targets: false,
                         }),
                         None,
                     )

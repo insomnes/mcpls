@@ -6,12 +6,14 @@ use super::Translator;
 use super::dto::{
     CallHierarchyPrepareResult, CheckedHierarchyItem, HierarchyItem, IncomingCall,
     IncomingCallsResult, OutgoingCall, OutgoingCallsResult, Position, PositionDegradation, Range,
+    SymbolTargetEnvelope, SymbolTargetUnavailable,
 };
 use super::encoding_ctx::EncodingCtx;
-use super::hierarchy::hierarchy_item_to_mcp;
+use super::hierarchy::{hierarchy_item_to_mcp, hierarchy_item_to_mcp_with_selection_start};
 use super::navigation::ItemBudget;
 use super::positioned::Positioned;
 use super::routing::PreparedDocument;
+use super::symbol_refs::HierarchySelection;
 use crate::bridge::{ClientPath, Indexed};
 use crate::error::Result;
 
@@ -32,6 +34,8 @@ enum CallDirection {
 struct WalkedCall {
     peer: HierarchyItem,
     from_ranges: Vec<Range>,
+    symbol_target: Option<SymbolTargetEnvelope>,
+    symbol_target_unavailable: Option<SymbolTargetUnavailable>,
 }
 
 /// The calls of one walk, capped by an [`ItemBudget`].
@@ -130,8 +134,18 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
     ) -> Result<IncomingCallsResult> {
+        self.handle_incoming_calls_with_targets(item, filter, false)
+            .await
+    }
+
+    pub(crate) async fn handle_incoming_calls_with_targets(
+        &self,
+        item: CheckedHierarchyItem,
+        filter: Option<&super::CallPathFilter>,
+        include_targets: bool,
+    ) -> Result<IncomingCallsResult> {
         let walk = self
-            .walk_calls(item, CallDirection::Incoming, filter)
+            .walk_calls(item, CallDirection::Incoming, filter, include_targets)
             .await?;
         Ok(IncomingCallsResult {
             filtered_calls: walk.filtered_calls,
@@ -141,6 +155,8 @@ impl Translator {
                 .map(|call| IncomingCall {
                     from: call.peer,
                     from_ranges: call.from_ranges,
+                    symbol_target: call.symbol_target,
+                    symbol_target_unavailable: call.symbol_target_unavailable,
                 })
                 .collect(),
             truncated: walk.truncated,
@@ -172,8 +188,18 @@ impl Translator {
         item: CheckedHierarchyItem,
         filter: Option<&super::CallPathFilter>,
     ) -> Result<OutgoingCallsResult> {
+        self.handle_outgoing_calls_with_targets(item, filter, false)
+            .await
+    }
+
+    pub(crate) async fn handle_outgoing_calls_with_targets(
+        &self,
+        item: CheckedHierarchyItem,
+        filter: Option<&super::CallPathFilter>,
+        include_targets: bool,
+    ) -> Result<OutgoingCallsResult> {
         let walk = self
-            .walk_calls(item, CallDirection::Outgoing, filter)
+            .walk_calls(item, CallDirection::Outgoing, filter, include_targets)
             .await?;
         Ok(OutgoingCallsResult {
             filtered_calls: walk.filtered_calls,
@@ -183,6 +209,8 @@ impl Translator {
                 .map(|call| OutgoingCall {
                     to: call.peer,
                     from_ranges: call.from_ranges,
+                    symbol_target: call.symbol_target,
+                    symbol_target_unavailable: call.symbol_target_unavailable,
                 })
                 .collect(),
             truncated: walk.truncated,
@@ -196,6 +224,7 @@ impl Translator {
         item: CheckedHierarchyItem,
         direction: CallDirection,
         filter: Option<&super::CallPathFilter>,
+        include_targets: bool,
     ) -> Result<CallWalk> {
         let (raw, ctx, _doc): (Vec<RawCall>, EncodingCtx, PreparedDocument) = match direction {
             CallDirection::Incoming => {
@@ -238,6 +267,7 @@ impl Translator {
         // Not filtered to workspace roots -- see `handle_call_hierarchy_prepare`.
         let mut budget = ItemBudget::new();
         let mut calls = Vec::new();
+        let mut selections = include_targets.then(Vec::new);
         let filter = filter.filter(|filter| filter.is_active());
         let mut filtered_calls = filter.map(|_| 0_usize);
         for call in raw {
@@ -255,17 +285,45 @@ impl Translator {
             for range in call.from_ranges {
                 from_ranges.push(ctx.normalize_range(&call.ranges_uri, range).await);
             }
+            let raw_start = call.peer.selection_range.start;
+            let (peer, normalized) =
+                hierarchy_item_to_mcp_with_selection_start(call.peer, &ctx).await;
+            if let Some(selections) = &mut selections {
+                selections.push((
+                    peer.uri.clone(),
+                    HierarchySelection {
+                        raw: raw_start,
+                        encoding: ctx.encoding,
+                        normalized,
+                    },
+                ));
+            }
             calls.push(WalkedCall {
-                peer: convert_call_hierarchy_item(call.peer, &ctx).await,
+                peer,
                 from_ranges,
+                symbol_target: None,
+                symbol_target_unavailable: None,
             });
+        }
+
+        let positions_degraded = ctx.positions_degraded();
+        if let Some(selections) = selections {
+            let targets = self
+                .portable_call_targets(selections, positions_degraded.map(|_| "positions_degraded"))
+                .await;
+            for (call, target) in calls.iter_mut().zip(targets) {
+                match target {
+                    Ok(target) => call.symbol_target = Some(target),
+                    Err(reason) => call.symbol_target_unavailable = Some(reason),
+                }
+            }
         }
 
         Ok(CallWalk {
             filtered_calls,
             calls,
             truncated: budget.truncated(),
-            positions_degraded: ctx.positions_degraded(),
+            positions_degraded,
         })
     }
 }

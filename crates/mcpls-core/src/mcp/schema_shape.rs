@@ -327,7 +327,10 @@ fn shape_output_schema(tool: &mut Tool, usage: &DefinitionUsage) {
             let mut schema = Schema::from(std::mem::take(Arc::make_mut(output)));
             RecursiveTransform(ShortenDescriptions(DescriptionCap::dropping(0)))
                 .transform(&mut schema);
-            if tool.name == "get_references" {
+            if matches!(
+                tool.name.as_ref(),
+                "get_references" | "get_incoming_calls" | "get_outgoing_calls"
+            ) {
                 RecursiveTransform(OmitUnsignedFormat).transform(&mut schema);
             }
             if let Value::Object(mut shaped) = Value::from(schema) {
@@ -437,9 +440,13 @@ fn shape_client_contract(tool: &mut Tool) {
                 inline_leaf_reference(selection, "#/$defs/Position2D", position);
             }
         }
-        // PreparationStatus is fully inlined into the finite preparation branch.
+        // Inline the small single-use reason record in the call entry.
+        if let Some(reason) = definitions.get("SymbolTargetUnavailable") {
+            inline_leaf_reference(&mut value, "#/$defs/SymbolTargetUnavailable", reason);
+        }
         if let Some(definitions) = value.get_mut("$defs").and_then(Value::as_object_mut) {
             definitions.remove("PreparationStatus");
+            definitions.remove("SymbolTargetUnavailable");
         }
     }
     repair_finite_client_leaves(&mut value, tool.name.as_ref());
@@ -1169,7 +1176,9 @@ mod tests {
                 "get_definition"
                 | "get_document_outline"
                 | "workspace_symbol_search"
-                | "get_references" => Some("/$defs/SymbolTargetEnvelope"),
+                | "get_references"
+                | "get_incoming_calls"
+                | "get_outgoing_calls" => Some("/$defs/SymbolTargetEnvelope"),
                 "get_symbol_context" => Some("/properties/symbol_target"),
                 _ => None,
             };
@@ -1210,7 +1219,7 @@ mod tests {
                     .map(|path| format!("{}: {path}", tool.name)),
             );
         }
-        assert_eq!(target_records, 5);
+        assert_eq!(target_records, 7);
         assert!(
             violations.is_empty(),
             "output schema objects closed to additional properties:\n{}",

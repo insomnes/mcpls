@@ -101,22 +101,36 @@ pub(super) async fn hierarchy_item_to_mcp<Lsp>(item: Lsp, ctx: &EncodingCtx) -> 
 where
     Lsp: Into<LspHierarchyItem>,
 {
+    hierarchy_item_to_mcp_with_selection_start(item, ctx)
+        .await
+        .0
+}
+
+/// Also retain the normalized selection start before the continuation clamp.
+pub(super) async fn hierarchy_item_to_mcp_with_selection_start<Lsp>(
+    item: Lsp,
+    ctx: &EncodingCtx,
+) -> (HierarchyItem, Position2D)
+where
+    Lsp: Into<LspHierarchyItem>,
+{
     let item = item.into();
     let out_of_workspace = ctx.is_out_of_workspace(&item.uri);
     let range = clamp_to_input_limit(ctx.normalize_range(&item.uri, item.range).await);
-    let selection_range =
-        clamp_to_input_limit(ctx.normalize_range(&item.uri, item.selection_range).await);
-
-    HierarchyItem {
-        name: item.name,
-        kind: lsp_kind_to_u32(item.kind),
-        detail: item.detail,
-        uri: item.uri,
-        range,
-        selection_range,
-        data: item.data,
-        out_of_workspace,
-    }
+    let selection_range = ctx.normalize_range(&item.uri, item.selection_range).await;
+    (
+        HierarchyItem {
+            name: item.name,
+            kind: lsp_kind_to_u32(item.kind),
+            detail: item.detail,
+            uri: item.uri,
+            range,
+            selection_range: clamp_to_input_limit(selection_range),
+            data: item.data,
+            out_of_workspace,
+        },
+        selection_range.start,
+    )
 }
 
 /// Convert an MCP hierarchy item (1-based) back into an LSP item in `ctx`'s

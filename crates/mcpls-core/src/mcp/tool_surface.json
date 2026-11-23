@@ -5251,7 +5251,7 @@
   {
     "name": "get_incoming_calls",
     "title": "Incoming Calls",
-    "description": "Callers of a symbol. Use absolute file_path with line/character (1-based UTF-16), symbol_name, symbol_target, or unchanged item. Only complete nondegraded singleton preparation traverses. Direct results add status/indexing_in_progress; item results omit them. call_path_filter selects lexical caller paths; exclude wins; empty/null inactive. filtered_calls counts examined rejections only. Budget omissions set truncated. out_of_workspace is lexical/advisory.",
+    "description": "Callers of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -5409,6 +5409,10 @@
             "null"
           ]
         },
+        "include_targets": {
+          "default": false,
+          "type": "boolean"
+        },
         "item": {
           "anyOf": [
             {
@@ -5514,7 +5518,6 @@
               "type": "string"
             },
             "kind": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -5553,6 +5556,20 @@
                 "$ref": "#/$defs/Range"
               },
               "type": "array"
+            },
+            "symbol_target": {
+              "$ref": "#/$defs/SymbolTargetEnvelope"
+            },
+            "symbol_target_unavailable": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
             }
           },
           "required": [
@@ -5570,7 +5587,6 @@
               "type": "array"
             },
             "filtered_calls": {
-              "format": "uint",
               "minimum": 0,
               "type": [
                 "integer",
@@ -5607,7 +5623,6 @@
                   "type": "array"
                 },
                 "filtered_calls": {
-                  "format": "uint",
                   "minimum": 0,
                   "type": [
                     "integer",
@@ -5670,7 +5685,6 @@
                         "type": "string"
                       },
                       "kind": {
-                        "format": "uint32",
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -5688,12 +5702,10 @@
                           "end": {
                             "properties": {
                               "character": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               },
                               "line": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               }
@@ -5707,12 +5719,10 @@
                           "start": {
                             "properties": {
                               "character": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               },
                               "line": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               }
@@ -5770,7 +5780,6 @@
                           ]
                         },
                         "kind": {
-                          "format": "uint32",
                           "minimum": 0,
                           "type": "integer"
                         },
@@ -5780,12 +5789,10 @@
                         "position": {
                           "properties": {
                             "character": {
-                              "format": "uint32",
                               "minimum": 1,
                               "type": "integer"
                             },
                             "line": {
-                              "format": "uint32",
                               "minimum": 1,
                               "type": "integer"
                             }
@@ -5843,12 +5850,10 @@
         "Position2D": {
           "properties": {
             "character": {
-              "format": "uint32",
               "minimum": 1,
               "type": "integer"
             },
             "line": {
-              "format": "uint32",
               "minimum": 1,
               "type": "integer"
             }
@@ -5881,12 +5886,10 @@
             "start": {
               "properties": {
                 "character": {
-                  "format": "uint32",
                   "minimum": 1,
                   "type": "integer"
                 },
                 "line": {
-                  "format": "uint32",
                   "minimum": 1,
                   "type": "integer"
                 }
@@ -5913,7 +5916,6 @@
               ]
             },
             "kind": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -5933,6 +5935,22 @@
             "container",
             "position",
             "position_source"
+          ],
+          "type": "object"
+        },
+        "SymbolTargetEnvelope": {
+          "additionalProperties": false,
+          "properties": {
+            "file_path": {
+              "type": "string"
+            },
+            "symbol_ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file_path",
+            "symbol_ref"
           ],
           "type": "object"
         }
@@ -6117,7 +6135,7 @@
   {
     "name": "get_outgoing_calls",
     "title": "Outgoing Calls",
-    "description": "Callees of a symbol. Use absolute file_path with line/character (1-based UTF-16), symbol_name, symbol_target, or unchanged item. Only complete nondegraded singleton preparation traverses. Direct results add status/indexing_in_progress; item results omit them. call_path_filter selects lexical callee paths; exclude wins; empty/null inactive. filtered_calls counts examined rejections only. Budget omissions set truncated. out_of_workspace is lexical/advisory.",
+    "description": "Callees of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -6275,6 +6293,10 @@
             "null"
           ]
         },
+        "include_targets": {
+          "default": false,
+          "type": "boolean"
+        },
         "item": {
           "anyOf": [
             {
@@ -6380,7 +6402,6 @@
               "type": "string"
             },
             "kind": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -6420,7 +6441,6 @@
                   "type": "array"
                 },
                 "filtered_calls": {
-                  "format": "uint",
                   "minimum": 0,
                   "type": [
                     "integer",
@@ -6483,7 +6503,6 @@
                         "type": "string"
                       },
                       "kind": {
-                        "format": "uint32",
                         "minimum": 0,
                         "type": "integer"
                       },
@@ -6501,12 +6520,10 @@
                           "end": {
                             "properties": {
                               "character": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               },
                               "line": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               }
@@ -6520,12 +6537,10 @@
                           "start": {
                             "properties": {
                               "character": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               },
                               "line": {
-                                "format": "uint32",
                                 "minimum": 1,
                                 "type": "integer"
                               }
@@ -6583,7 +6598,6 @@
                           ]
                         },
                         "kind": {
-                          "format": "uint32",
                           "minimum": 0,
                           "type": "integer"
                         },
@@ -6593,12 +6607,10 @@
                         "position": {
                           "properties": {
                             "character": {
-                              "format": "uint32",
                               "minimum": 1,
                               "type": "integer"
                             },
                             "line": {
-                              "format": "uint32",
                               "minimum": 1,
                               "type": "integer"
                             }
@@ -6661,6 +6673,20 @@
               },
               "type": "array"
             },
+            "symbol_target": {
+              "$ref": "#/$defs/SymbolTargetEnvelope"
+            },
+            "symbol_target_unavailable": {
+              "properties": {
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reason"
+              ],
+              "type": "object"
+            },
             "to": {
               "$ref": "#/$defs/HierarchyItem"
             }
@@ -6680,7 +6706,6 @@
               "type": "array"
             },
             "filtered_calls": {
-              "format": "uint",
               "minimum": 0,
               "type": [
                 "integer",
@@ -6709,12 +6734,10 @@
         "Position2D": {
           "properties": {
             "character": {
-              "format": "uint32",
               "minimum": 1,
               "type": "integer"
             },
             "line": {
-              "format": "uint32",
               "minimum": 1,
               "type": "integer"
             }
@@ -6747,12 +6770,10 @@
             "start": {
               "properties": {
                 "character": {
-                  "format": "uint32",
                   "minimum": 1,
                   "type": "integer"
                 },
                 "line": {
-                  "format": "uint32",
                   "minimum": 1,
                   "type": "integer"
                 }
@@ -6779,7 +6800,6 @@
               ]
             },
             "kind": {
-              "format": "uint32",
               "minimum": 0,
               "type": "integer"
             },
@@ -6799,6 +6819,22 @@
             "container",
             "position",
             "position_source"
+          ],
+          "type": "object"
+        },
+        "SymbolTargetEnvelope": {
+          "additionalProperties": false,
+          "properties": {
+            "file_path": {
+              "type": "string"
+            },
+            "symbol_ref": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file_path",
+            "symbol_ref"
           ],
           "type": "object"
         }

@@ -225,6 +225,9 @@ outline entries put these fields in `symbols[]`; definitions and references use
 `locations[]`. Reference targets bind each retained occurrence's `range.start`,
 not the queried declaration. Files mode accepts the flag but adds no target fields
 or acquisition; its empty `locations` and summary examples remain unchanged.
+`get_incoming_calls` and `get_outgoing_calls` accept the same flag. Each retained
+call can carry a target for the caller's or callee's definition selection start.
+Copy that target with `sections: ["source"]` to open the peer's source.
 `get_symbol_context` always adds the same envelope when it issues a trustworthy
 reference. Its descriptive `target` remains. Top-level `symbol_ref` and
 `symbol_ref_unavailable` are no longer emitted.

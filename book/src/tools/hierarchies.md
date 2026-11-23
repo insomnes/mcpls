@@ -53,6 +53,30 @@ To choose a candidate from `selection_required`, pass one `items` entry unchange
 
 Give either `item` or a direct target, never both. Item requests return `calls` without direct-query `status` or `indexing_in_progress`. Items are meaningful only to the server that produced them; both tools share the `call_hierarchy` route. These are separate operations, not an atomic snapshot. An external result marked `out_of_workspace` does not permit a later request outside the configured workspace.
 
+### Open a caller or callee's source
+
+Set `include_targets: true` on either call tool, with a direct target or an
+unchanged `item`. Each retained call adds a sibling `symbol_target` for the
+peer's definition start, or `symbol_target_unavailable` with a `reason`.
+Copy the whole target into `get_symbol_context` and request `sections: ["source"]`.
+
+```json
+{
+  "symbol_target": {
+    "file_path": "/work/app/src/caller.rs",
+    "symbol_ref": "<unchanged emitted reference>"
+  },
+  "sections": ["source"]
+}
+```
+
+The flag defaults to false. Targets follow the existing
+[portable target checks and limits](symbol-context.md#copy-a-portable-target).
+A degraded response, an unverifiable position, an unauthorized file, or
+exhausted acquisition limits can leave a call without a target. The
+fingerprint checks observed source bytes. If those bytes change, query the calls
+again for a fresh target. To continue the hierarchy, reuse `from` or `to` unchanged.
+
 **Migration:** the standalone MCP `prepare_call_hierarchy` tool was removed intentionally. Replace `prepare_call_hierarchy(target)` followed by a call tool with `get_incoming_calls(target)` or `get_outgoing_calls(target)`. Direct queries prepare internally. Use the item form to choose candidates or follow returned relationships. Internal LSP preparation remains available to bridge clients.
 
 ## Bounded call graphs

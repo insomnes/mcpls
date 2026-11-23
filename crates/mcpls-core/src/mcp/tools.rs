@@ -1105,6 +1105,9 @@ struct CallHierarchyCallsWire {
 #[serde(deny_unknown_fields)]
 struct FilteredCallHierarchyCallsWire {
     call_path_filter: Option<crate::bridge::CallPathFilter>,
+    /// Attach portable targets to retained calls.
+    #[serde(default)]
+    include_targets: bool,
     symbol_target: Option<crate::bridge::SymbolTargetEnvelope>,
     item: Option<HierarchyItemInput>,
     file_path: Option<PathBuf>,
@@ -1124,6 +1127,8 @@ pub struct FilteredCallHierarchyCallsParams {
     pub target: CallHierarchyCallsParams,
     /// Optional lexical filter; empty filters are inactive.
     pub call_path_filter: Option<crate::bridge::CallPathFilter>,
+    /// Attach portable targets to retained calls.
+    pub include_targets: bool,
 }
 
 impl From<CallHierarchyCallsParams> for FilteredCallHierarchyCallsParams {
@@ -1131,6 +1136,7 @@ impl From<CallHierarchyCallsParams> for FilteredCallHierarchyCallsParams {
         Self {
             target,
             call_path_filter: None,
+            include_targets: false,
         }
     }
 }
@@ -1139,6 +1145,7 @@ impl TryFrom<FilteredCallHierarchyCallsWire> for FilteredCallHierarchyCallsParam
     fn try_from(w: FilteredCallHierarchyCallsWire) -> Result<Self, Self::Error> {
         Ok(Self {
             call_path_filter: w.call_path_filter,
+            include_targets: w.include_targets,
             target: CallHierarchyCallsWire {
                 symbol_target: w.symbol_target,
                 item: w.item,

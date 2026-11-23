@@ -1270,6 +1270,14 @@ pub struct IncomingCall {
     pub from: HierarchyItem,
     /// Ranges where the call occurs.
     pub from_ranges: Vec<Range>,
+    /// Copyable target for the caller's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SymbolTargetEnvelope")]
+    pub symbol_target: Option<SymbolTargetEnvelope>,
+    /// Why the caller target is unavailable when requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SymbolTargetUnavailable")]
+    pub symbol_target_unavailable: Option<SymbolTargetUnavailable>,
 }
 
 /// Result of incoming calls request.
@@ -1299,6 +1307,14 @@ pub struct OutgoingCall {
     pub to: HierarchyItem,
     /// Ranges where the call occurs.
     pub from_ranges: Vec<Range>,
+    /// Copyable target for the callee's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SymbolTargetEnvelope")]
+    pub symbol_target: Option<SymbolTargetEnvelope>,
+    /// Why the callee target is unavailable when requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "SymbolTargetUnavailable")]
+    pub symbol_target_unavailable: Option<SymbolTargetUnavailable>,
 }
 
 /// Result of outgoing calls request.
@@ -2614,6 +2630,8 @@ impl ServerText for IncomingCall {
         let Self {
             from,
             from_ranges: _,
+            symbol_target: _,
+            symbol_target_unavailable: _,
         } = self;
         from.redact_server_text(redactions);
     }
@@ -2633,7 +2651,12 @@ impl ServerText for IncomingCallsResult {
 
 impl ServerText for OutgoingCall {
     fn redact_server_text(&mut self, redactions: &Redactions) {
-        let Self { to, from_ranges: _ } = self;
+        let Self {
+            to,
+            from_ranges: _,
+            symbol_target: _,
+            symbol_target_unavailable: _,
+        } = self;
         to.redact_server_text(redactions);
     }
 }

@@ -6,10 +6,17 @@ use sha2::{Digest, Sha256};
 use super::Translator;
 use super::dto::{Position, Position2D, SymbolTargetEnvelope, SymbolTargetUnavailable};
 use crate::bridge::ClientPath;
+use crate::bridge::encoding::{ColumnFidelity, PositionEncoding, lsp_to_mcp_position};
 use crate::error::{Error, Result, SymbolResolutionData};
 
 const MAX_REFERENCE_BYTES: usize = 8192;
 const MAX_SOURCE_BYTES: usize = 1_048_576;
+
+pub(super) struct HierarchySelection {
+    pub(super) raw: lsp_types::Position,
+    pub(super) encoding: PositionEncoding,
+    pub(super) normalized: Position2D,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,14 +57,18 @@ fn source_error(error: Error) -> Error {
     }
 }
 
-fn valid_point(text: &str, position: Position) -> bool {
-    let Some(line) = super::symbol_context::source_lines(text)
-        .get(position.line().get().saturating_sub(1) as usize)
+fn source_line(text: &str, position: Position) -> Option<&str> {
+    super::symbol_context::source_lines(text)
+        .get(position.lsp_line().get() as usize)
         .copied()
-    else {
-        return false;
-    };
-    let line = line.trim_end_matches(['\r', '\n']);
+        .map(|line| line.trim_end_matches(['\r', '\n']))
+}
+
+fn valid_point(text: &str, position: Position) -> bool {
+    source_line(text, position).is_some_and(|line| valid_column(line, position))
+}
+
+fn valid_column(line: &str, position: Position) -> bool {
     let wanted = position.character().get().saturating_sub(1) as usize;
     let mut column = 0usize;
     for character in line.chars() {
@@ -197,6 +208,32 @@ impl Translator {
         entries: impl IntoIterator<Item = (lsp_types::Uri, Position2D)>,
         unavailable: Option<&'static str>,
     ) -> Vec<std::result::Result<SymbolTargetEnvelope, SymbolTargetUnavailable>> {
+        self.portable_targets_checked(
+            entries.into_iter().map(|(uri, point)| (uri, point, None)),
+            unavailable,
+        )
+        .await
+    }
+
+    pub(super) async fn portable_call_targets(
+        &self,
+        entries: impl IntoIterator<Item = (lsp_types::Uri, HierarchySelection)>,
+        unavailable: Option<&'static str>,
+    ) -> Vec<std::result::Result<SymbolTargetEnvelope, SymbolTargetUnavailable>> {
+        self.portable_targets_checked(
+            entries
+                .into_iter()
+                .map(|(uri, selection)| (uri, selection.normalized, Some(selection))),
+            unavailable,
+        )
+        .await
+    }
+
+    async fn portable_targets_checked(
+        &self,
+        entries: impl IntoIterator<Item = (lsp_types::Uri, Position2D, Option<HierarchySelection>)>,
+        unavailable: Option<&'static str>,
+    ) -> Vec<std::result::Result<SymbolTargetEnvelope, SymbolTargetUnavailable>> {
         let mut remaining = 4_194_304usize;
         let mut sources = std::collections::HashMap::new();
         let now = self.clock.now();
@@ -204,7 +241,7 @@ impl Translator {
             .checked_add(std::time::Duration::from_secs(2))
             .unwrap_or(now);
         let mut results = Vec::new();
-        for (index, (uri, point)) in entries.into_iter().enumerate() {
+        for (index, (uri, point, selection)) in entries.into_iter().enumerate() {
             let result = async {
                 if index >= 16 || remaining == 0 {
                     return Err("budget_exhausted");
@@ -249,8 +286,20 @@ impl Translator {
                     .map_err(|reason| *reason)?;
                 let position = Position::from_client(point.line().get(), point.character().get())
                     .map_err(|_| "position_unverifiable")?;
-                if !valid_point(text, position) {
+                let line = source_line(text, position).ok_or("position_unverifiable")?;
+                if !valid_column(line, position) {
                     return Err("position_unverifiable");
+                }
+                if let Some(selection) = selection
+                    && selection.encoding != PositionEncoding::Utf16
+                {
+                    // The normalization pass can use tracked text. Bind only
+                    // if the same column converts exactly on the observed bytes.
+                    let converted =
+                        lsp_to_mcp_position(selection.raw, Some(line), selection.encoding);
+                    if converted.fidelity != ColumnFidelity::Exact || converted.value != point {
+                        return Err("position_unverifiable");
+                    }
                 }
                 let raw = self.encode_symbol_ref(canonical, position, hash.clone())?;
                 Ok(SymbolTargetEnvelope {

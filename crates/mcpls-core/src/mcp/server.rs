@@ -1892,7 +1892,7 @@ impl McplsServer {
 
     /// Get incoming calls (callers).
     #[tool(
-        description = "Callers of a symbol. Use absolute file_path with line/character (1-based UTF-16), symbol_name, symbol_target, or unchanged item. Only complete nondegraded singleton preparation traverses. Direct results add status/indexing_in_progress; item results omit them. call_path_filter selects lexical caller paths; exclude wins; empty/null inactive. filtered_calls counts examined rejections only. Budget omissions set truncated. out_of_workspace is lexical/advisory.",
+        description = "Callers of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
         title = "Incoming Calls"
     )]
     async fn get_incoming_calls(
@@ -1916,16 +1916,18 @@ impl McplsServer {
         origin: Option<crate::bridge::HierarchyOrigin>,
     ) -> Result<Json<CallHierarchyCallsResult<IncomingCallsResult>>, McpError> {
         self.call_hierarchy_calls(params.target, origin, |item| {
-            self.context
-                .translator
-                .handle_incoming_calls_filtered(item, params.call_path_filter.as_ref())
+            self.context.translator.handle_incoming_calls_with_targets(
+                item,
+                params.call_path_filter.as_ref(),
+                params.include_targets,
+            )
         })
         .await
     }
 
     /// Get outgoing calls (callees).
     #[tool(
-        description = "Callees of a symbol. Use absolute file_path with line/character (1-based UTF-16), symbol_name, symbol_target, or unchanged item. Only complete nondegraded singleton preparation traverses. Direct results add status/indexing_in_progress; item results omit them. call_path_filter selects lexical callee paths; exclude wins; empty/null inactive. filtered_calls counts examined rejections only. Budget omissions set truncated. out_of_workspace is lexical/advisory.",
+        description = "Callees of a symbol. Use absolute file_path with 1-based UTF-16 line/character, symbol_name, symbol_target, or unchanged item. Direct traversal requires one complete nondegraded item and adds status/indexing_in_progress. include_targets:true adds symbol_target or an unavailable reason per call. Pass the target to get_symbol_context. call_path_filter selects lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget omissions set truncated. out_of_workspace is advisory.",
         title = "Outgoing Calls"
     )]
     async fn get_outgoing_calls(
@@ -1949,9 +1951,11 @@ impl McplsServer {
         origin: Option<crate::bridge::HierarchyOrigin>,
     ) -> Result<Json<CallHierarchyCallsResult<OutgoingCallsResult>>, McpError> {
         self.call_hierarchy_calls(params.target, origin, |item| {
-            self.context
-                .translator
-                .handle_outgoing_calls_filtered(item, params.call_path_filter.as_ref())
+            self.context.translator.handle_outgoing_calls_with_targets(
+                item,
+                params.call_path_filter.as_ref(),
+                params.include_targets,
+            )
         })
         .await
     }
@@ -7927,6 +7931,53 @@ sleep 0.3
         }
     }
 
+    /// A clamped start stays replayable but cannot alias a valid portable point.
+    #[tokio::test]
+    async fn test_call_targets_reject_clamped_selection_start_over_mcp() {
+        let fixture = hierarchy_wire_fixture();
+        let root = hierarchy_lsp_item(&fixture.file);
+        let peer_path = fixture.file.with_file_name("peer with space.rs");
+        let limit = crate::bridge::MAX_POSITION_VALUE;
+        std::fs::write(&peer_path, "a".repeat(limit as usize)).unwrap();
+        let canonical_peer = dunce::canonicalize(&peer_path).unwrap();
+        let mut exact = hierarchy_lsp_item(&peer_path);
+        exact["selectionRange"] = serde_json::json!({
+            "start": {"line": 0, "character": limit - 1},
+            "end": {"line": 0, "character": limit}
+        });
+        let mut clamped = exact.clone();
+        clamped["selectionRange"]["start"]["character"] = serde_json::json!(limit);
+        let (result, _) = hierarchy_wire_call(
+            fixture,
+            "get_outgoing_calls",
+            |file| serde_json::json!({"file_path":file,"line":1,"character":4,"include_targets":true}),
+            serde_json::json!([root]),
+            serde_json::json!([
+                {"to":exact,"fromRanges":[]},
+                {"to":clamped,"fromRanges":[]}
+            ]),
+            false,
+        )
+        .await;
+        let calls = result["calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["to"], calls[1]["to"]);
+        assert_eq!(
+            calls[0]["to"]["selectionRange"]["start"]["character"],
+            limit
+        );
+        assert_eq!(
+            calls[0]["symbol_target"]["file_path"],
+            serde_json::json!(canonical_peer)
+        );
+        assert!(calls[0].get("symbol_target_unavailable").is_none());
+        assert!(calls[1].get("symbol_target").is_none());
+        assert_eq!(
+            calls[1]["symbol_target_unavailable"]["reason"],
+            "position_unverifiable"
+        );
+    }
+
     /// Direct type results preserve opaque data for selected-item traversal.
     #[tokio::test]
     async fn test_direct_types_position_name_and_item_reuse_over_mcp() {
@@ -7981,12 +8032,17 @@ sleep 0.3
                 "symbol_name",
                 "symbol_kind",
                 "container",
+                "include_targets",
             ] {
                 assert!(
                     tool["inputSchema"]["properties"].get(field).is_some(),
                     "{name}: {field}"
                 );
             }
+            assert_eq!(
+                tool["inputSchema"]["properties"]["include_targets"],
+                serde_json::json!({"type": "boolean", "default": false})
+            );
             assert_eq!(
                 tool["outputSchema"]["type"], "object",
                 "{name}: MCP Tool.outputSchema requires an object root"
@@ -8591,10 +8647,17 @@ sleep 0.3
                 .is_some_and(|calls| !calls.is_empty())
         {
             let item = &direct["calls"][0][field];
+            let mut continued = serde_json::json!({
+                "item": item,
+                "call_path_filter": arguments.get("call_path_filter"),
+            });
+            if let Some(include_targets) = arguments.get("include_targets") {
+                continued["include_targets"] = include_targets.clone();
+            }
             let reused = tools_call_over_the_wire(
                 fixture.server.for_new_session(),
                 serde_json::json!({
-                    "name": tool, "arguments": {"item": item, "call_path_filter": arguments.get("call_path_filter")},
+                    "name": tool, "arguments": continued,
                 }),
             )
             .await;

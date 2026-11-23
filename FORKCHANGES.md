@@ -43,6 +43,9 @@ This fork is version `0.10.0+insomnes.1`. It merges the complete upstream
   In standalone mode, clients can retry `ServerInitializing` (`-32051`) while
   the provider starts.
 - `get_references` accepts `include_targets:true` to attach portable occurrence targets or unavailable reasons to retained locations. Files mode omits portable targets. Copy each complete target into definition or context navigation without reconstructing coordinates.
+- `get_incoming_calls` and `get_outgoing_calls` accept `include_targets:true`.
+  Copy a retained call's `symbol_target` into `get_symbol_context` with
+  `sections: ["source"]` to open the caller or callee.
 - Portable symbol targets retain their existing format, consumers, workspace and source validation, runtime binding, and acquisition budgets. Multi-server symbols normalize with each producer's encoding before target acquisition.
 - The fork retains its exact `globset = 0.4.20` pin and Unicode regex matching for Watchman registration patterns.
 - `preview_file_move` proposes dependent edits for a single file move within one workspace. It uses the source language's `file_move` route and checks the server's static `workspace/willRenameFiles` filters. If the provider cancels the request, the tool returns the error after one attempt.
