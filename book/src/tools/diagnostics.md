@@ -49,6 +49,44 @@ Read the extra fields before you trust an empty list:
 
 Diagnostics from the two sources are deduplicated by severity, code and proximity (within 3 lines), without comparing messages. Two distinct errors with the same code that start within 3 lines appear once, with the pulled message.
 
+### Related locations
+
+Set `include_related: true` with either file selector to include related
+messages from each retained diagnostic. The default is `false`.
+
+```json
+{ "file_path": "/work/app/src/main.ts", "include_related": true }
+```
+
+A diagnostic can include this field.
+
+```json
+{
+  "related": {
+    "items": [
+      {
+        "message": "The expected type comes from property 'name'.",
+        "location": { "file_path": "/work/app/src/types.ts", "line": 4, "character": 3 }
+      }
+    ],
+    "omitted": 0
+  }
+}
+```
+
+Pass `location` directly to a position-based tool such as `get_hover`.
+Its path is canonical and absolute. The line and column use 1-based UTF-16
+coordinates for the provider's start position. mcpls checks the current
+file to convert the position. It can return a message alone if it cannot
+verify the position in an authorized file. Entries that do not name
+existing regular files in the selected workspace are omitted.
+
+Items retain provider order. `omitted` counts entries skipped from the
+available related list, including entries skipped to fit response bounds.
+An empty list with `omitted: 0` represents an explicit empty provider list.
+An absent field means details were unavailable or the field did not fit.
+mcpls bounds related lookups, source scans, and added output per file.
+
 ### Several files in one request
 
 Use exactly one selector: `file_path` for the existing single-file response, or
@@ -105,7 +143,9 @@ Batch output retains at most 100 diagnostics per file and 256 in total, allocate
 in input order. Each retained complete diagnostic uses at most 8192 compact JSON
 UTF-8 bytes. The complete structured result is at most 131072 bytes. Diagnostics
 that exceed a limit are omitted whole; later fitting diagnostics can remain.
-`omitted_diagnostics` counts all diagnostics removed from that report. Error objects
+The batch selects primary diagnostics first, then adds related details within
+the same limits. `omitted_diagnostics` counts primary diagnostics removed from
+that report. Use each diagnostic's `related.omitted` for skipped related items. Error objects
 are limited to 1024 bytes; shortened error messages also set `truncated`.
 The outer flag is true when any item is truncated. These limits apply to returned
 output, not language-server computation. Single-file output keeps its existing limits.

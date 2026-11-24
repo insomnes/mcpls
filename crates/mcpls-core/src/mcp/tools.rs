@@ -687,6 +687,10 @@ pub struct DiagnosticsParams {
     /// Absolute path to the file.
     #[schemars(description = "Absolute path to the file.")]
     pub file_path: PathBuf,
+    /// Include related diagnostic messages and usable navigation locations.
+    #[schemars(description = "Related diagnostic details.")]
+    #[serde(default)]
+    pub include_related: bool,
     /// Optional extra context for each returned item.
     #[schemars(description = CONTEXT_DESCRIPTION)]
     #[serde(default)]

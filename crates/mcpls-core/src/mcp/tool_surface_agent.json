@@ -3825,7 +3825,7 @@
   {
     "name": "get_diagnostics",
     "title": "Diagnostics",
-    "description": "Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered results with report/error, truncated and omitted_diagnostics; max4 concurrent,100 diagnostics/file,256 total,8 KiB/diagnostic,128 KiB/result. No clean guarantee for pending/evicted/truncated outcomes. Returns errors, warnings, and hints with severity and location. `origin`: `pull`, `push_cache` when the server has no pull provider, or `cache_after_failed_pull` when the pull failed and the cache answered. `availability`: `published` (an empty list means clean), `pending` (nothing published yet) or `evicted` (a publish was dropped); an empty list next to `pending` or `evicted` is not clean. `indexing_in_progress: true` means the routed server was indexing at some point during this read, so results may be incomplete. `push_notifications_degraded: true` means the routed server crashed and was restarted, so push-only diagnostics (e.g. flycheck) are missing. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. Pass `context: \"enclosing_symbol\"` to attach `enclosing_symbol` to each item: `status` `resolved` (with `name_path`, `kind`, `range`, `fidelity`), `top_level` (no symbol contains it), `not_computed` or `unavailable` (with a `reason`; nothing is known, never read as top level). Costs one documentSymbol request per distinct file, capped per call; `enrichment` reports files enriched or skipped and `cut_short`. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
+    "description": "Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered report/error; 4 concurrent, 100 diagnostics/file, 256 total, 8 KiB/diagnostic, 128 KiB/result. include_related adds provider messages and usable 1-based UTF-16 locations. context: enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. Empty results mean clean only when published and neither indexing nor truncated. push_notifications_degraded indicates lost push diagnostics after a restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
     "inputSchema": {
       "$defs": {
         "ResultContext": {
@@ -3869,6 +3869,11 @@
               "maxItems": 32,
               "minItems": 1,
               "type": "array"
+            },
+            "include_related": {
+              "default": false,
+              "description": "Related diagnostic details.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -3898,6 +3903,11 @@
               "maxItems": 32,
               "minItems": 1,
               "type": "array"
+            },
+            "include_related": {
+              "default": false,
+              "description": "Related diagnostic details.",
+              "type": "boolean"
             }
           },
           "required": [
@@ -3926,6 +3936,11 @@
           "maxItems": 32,
           "minItems": 1,
           "type": "array"
+        },
+        "include_related": {
+          "default": false,
+          "description": "Related diagnostic details.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -3948,6 +3963,59 @@
             },
             "range": {
               "$ref": "#/$defs/Range"
+            },
+            "related": {
+              "properties": {
+                "items": {
+                  "items": {
+                    "properties": {
+                      "location": {
+                        "properties": {
+                          "character": {
+                            "format": "uint32",
+                            "maximum": 1000000,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "file_path": {
+                            "type": "string"
+                          },
+                          "line": {
+                            "format": "uint32",
+                            "maximum": 1000000,
+                            "minimum": 1,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "file_path",
+                          "line",
+                          "character"
+                        ],
+                        "type": "object"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "message"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "omitted": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "items",
+                "omitted"
+              ],
+              "type": "object"
             },
             "severity": {
               "enum": [

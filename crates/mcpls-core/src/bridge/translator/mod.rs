@@ -40,6 +40,7 @@ pub use call_path_filter::CallPathFilter;
 mod characterization;
 mod clock;
 mod diagnostics;
+pub use diagnostics::{DiagnosticsView, RelatedDiagnostics};
 mod workspace_diagnostics;
 pub use workspace_diagnostics::WorkspaceDiagnosticsReport;
 mod dto;

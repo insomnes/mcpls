@@ -57,13 +57,14 @@ use crate::bridge::resources::{
 };
 use crate::bridge::{
     AddressableTool, Addressed, BoundedRange, CallHierarchyPrepareResult, CheckedHierarchyItem,
-    ClientPath, CodeActionsResult, CompletionResolution, CompletionsResult, DiagnosticInfo,
-    DiagnosticsAvailability, DiagnosticsOrigin, DiagnosticsResult, DocumentDiagnosticsResult,
-    DocumentHighlightsResult, DocumentOpenState, DocumentOutlineResult, DocumentSymbolsResult,
-    DocumentVersion, FileMoveResult, FoldingRangesResult, FormatDocumentResult, HierarchyItem,
-    HoverResult, IncomingCallsResult, Indexed, InlayHintsResult, KindFilter, KindFilterField,
-    KindFilterInput, NotificationCache, OutgoingCallsResult, Position, PositionEncoding,
-    PositionRange, ReferencesResult, RenameResult, RestartServerResult, RouteSignals,
+    ClientPath, CodeActionsResult, CompletionResolution, CompletionsResult, ContextualDiagnostic,
+    DiagnosticInfo, DiagnosticsAvailability, DiagnosticsOrigin, DiagnosticsResult, DiagnosticsView,
+    DocumentDiagnosticsResult, DocumentHighlightsResult, DocumentOpenState, DocumentOutlineResult,
+    DocumentSymbolsResult, DocumentVersion, EnrichmentSummary, FileMoveResult, FoldingRangesResult,
+    FormatDocumentResult, HierarchyItem, HoverResult, IncomingCallsResult, Indexed,
+    InlayHintsResult, KindFilter, KindFilterField, KindFilterInput, NotificationCache,
+    OutgoingCallsResult, Position, PositionDegradation, PositionEncoding, PositionRange,
+    ReferencesResult, RelatedDiagnostics, RenameResult, RestartServerResult, RouteSignals,
     SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult, SymbolName,
     SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolGuidance,
     WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, WorkspaceSymbolServerStatus,
@@ -150,13 +151,6 @@ macro_rules! name_addressing_note {
 macro_rules! location_source_note {
     () => {
         "context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory."
-    };
-}
-
-/// Tool-description sentence for tools accepting enclosing-symbol context.
-macro_rules! enclosing_symbol_note {
-    () => {
-        "Pass `context: \"enclosing_symbol\"` to attach `enclosing_symbol` to each item: `status` `resolved` (with `name_path`, `kind`, `range`, `fidelity`), `top_level` (no symbol contains it), `not_computed` or `unavailable` (with a `reason`; nothing is known, never read as top level). Costs one documentSymbol request per distinct file, capped per call; `enrichment` reports files enriched or skipped and `cut_short`."
     };
 }
 
@@ -620,7 +614,7 @@ fn hoist_indexing<T>(addressed: Addressed<Indexed<T>>) -> Indexed<Addressed<T>> 
 #[derive(serde::Serialize, JsonSchema)]
 struct DiagnosticsResponse {
     #[serde(flatten)]
-    result: DocumentDiagnosticsResult,
+    result: DiagnosticsReportBody,
     /// Whether the cache has an answer; an empty list with `pending` or `evicted` is not a clean file.
     availability: DiagnosticsAvailability,
     /// How the answer was produced: `pull`, `push_cache` or `cache_after_failed_pull`.
@@ -631,6 +625,45 @@ struct DiagnosticsResponse {
     origin: DiagnosticsOrigin,
     #[serde(flatten)]
     signals: RouteSignals,
+}
+
+#[derive(serde::Serialize, JsonSchema)]
+struct DiagnosticsReportBody {
+    diagnostics: Vec<DiagnosticsItem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "PositionDegradation")]
+    positions_degraded: Option<PositionDegradation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "EnrichmentSummary")]
+    enrichment: Option<EnrichmentSummary>,
+}
+
+#[derive(serde::Serialize, JsonSchema)]
+#[schemars(rename = "ContextualDiagnostic")]
+struct DiagnosticsItem {
+    #[serde(flatten)]
+    diagnostic: ContextualDiagnostic,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "RelatedDiagnostics")]
+    related: Option<RelatedDiagnostics>,
+}
+
+impl DiagnosticsReportBody {
+    fn new(result: DocumentDiagnosticsResult, related: Vec<Option<RelatedDiagnostics>>) -> Self {
+        let mut related = related.into_iter();
+        Self {
+            diagnostics: result
+                .diagnostics
+                .into_iter()
+                .map(|diagnostic| DiagnosticsItem {
+                    diagnostic,
+                    related: related.next().flatten(),
+                })
+                .collect(),
+            positions_degraded: result.positions_degraded,
+            enrichment: result.enrichment,
+        }
+    }
 }
 
 /// `read_resource`'s diagnostics payload, distinguishing a file mcpls has no
@@ -708,15 +741,7 @@ impl ServerText for CachedDiagnosticsResponse {
 }
 
 impl ServerText for DiagnosticsResponse {
-    fn redact_server_text(&mut self, redactions: &Redactions) {
-        let Self {
-            result,
-            availability: _,
-            origin: _,
-            signals: _,
-        } = self;
-        result.redact_server_text(redactions);
-    }
+    fn redact_server_text(&mut self, _redactions: &Redactions) {}
 }
 
 #[tool_router(router = declared_tool_router)]
@@ -1324,22 +1349,30 @@ impl McplsServer {
 
     /// Get diagnostics for a file.
     #[tool(
-        description = concat!("Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered results with report/error, truncated and omitted_diagnostics; max4 concurrent,100 diagnostics/file,256 total,8 KiB/diagnostic,128 KiB/result. No clean guarantee for pending/evicted/truncated outcomes. Returns errors, warnings, and hints with severity and location. `origin`: `pull`, `push_cache` when the server has no pull provider, or `cache_after_failed_pull` when the pull failed and the cache answered. ", availability_note!(), " `indexing_in_progress: true` means the routed server was indexing at some point during this read, so results may be incomplete. `push_notifications_degraded: true` means the routed server crashed and was restarted, so push-only diagnostics (e.g. flycheck) are missing. ", positions_note_response!(), " ", enclosing_symbol_note!(), " ", out_of_workspace_note!()),
+        description = concat!("Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered report/error; 4 concurrent, 100 diagnostics/file, 256 total, 8 KiB/diagnostic, 128 KiB/result. include_related adds provider messages and usable 1-based UTF-16 locations. context: enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. Empty results mean clean only when published and neither indexing nor truncated. push_notifications_degraded indicates lost push diagnostics after a restart. ", positions_note_response!()),
         title = "Diagnostics"
     )]
     async fn get_diagnostics(
         &self,
-        Parameters(DiagnosticsParams { file_path, context }): Parameters<DiagnosticsParams>,
+        Parameters(DiagnosticsParams {
+            file_path,
+            context,
+            include_related,
+        }): Parameters<DiagnosticsParams>,
     ) -> Result<Json<DiagnosticsResponse>, McpError> {
-        self.diagnostics_for_context(file_path, context, false)
-            .await
+        let view = if include_related {
+            DiagnosticsView::WithRelated
+        } else {
+            DiagnosticsView::Standalone
+        };
+        self.diagnostics_for_context(file_path, context, view).await
     }
 
     async fn diagnostics_for_context(
         &self,
         file_path: PathBuf,
         context: crate::bridge::ResultContext,
-        bundle: bool,
+        view: DiagnosticsView,
     ) -> Result<Json<DiagnosticsResponse>, McpError> {
         let file_path = parse_client_path(file_path)?;
         // Resolved from the validated/canonicalized path (mirrors
@@ -1377,7 +1410,7 @@ impl McplsServer {
                     &path,
                     context,
                     &self.context.notification_cache,
-                    bundle,
+                    view,
                 )
                 .await
         }
@@ -1389,8 +1422,8 @@ impl McplsServer {
         };
         let signals = before.union(after);
 
-        self.structured_result(result.map(|answer| DiagnosticsResponse {
-            result: answer.result,
+        self.structured_result(result.map(|(answer, related)| DiagnosticsResponse {
+            result: DiagnosticsReportBody::new(answer.result, related),
             availability: answer.availability,
             origin: answer.origin,
             signals,
@@ -4326,7 +4359,7 @@ mod tests {
     #[test]
     fn test_diagnostics_responses_carry_availability_and_origin() {
         let pulled = serde_json::to_value(DiagnosticsResponse {
-            result: DocumentDiagnosticsResult {
+            result: DiagnosticsReportBody {
                 diagnostics: Vec::new(),
                 positions_degraded: None,
                 enrichment: None,
@@ -4754,6 +4787,7 @@ mod tests {
         let params = Parameters(DiagnosticsParams {
             file_path: PathBuf::from(test_file.to_str().unwrap()),
             context: ResultContext::None,
+            include_related: false,
         });
 
         let result = server.get_diagnostics(params).await;
@@ -4817,6 +4851,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: PathBuf::from(path_str),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { mcp_server.get_diagnostics(params).await })
         };
@@ -4887,6 +4922,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: PathBuf::from(path_str),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { mcp_server.get_diagnostics(params).await })
         };
@@ -4965,6 +5001,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: PathBuf::from(path_str),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { mcp_server.get_diagnostics(params).await })
         };
@@ -5088,6 +5125,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: PathBuf::from(fx.path.to_string_lossy().into_owned()),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { server.get_diagnostics(params).await })
         };
@@ -5116,6 +5154,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: file_path.clone(),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { server.get_diagnostics(params).await })
         };
@@ -5266,7 +5305,7 @@ mod tests {
         };
         let degraded = Some(crate::bridge::PositionDegradation::Request);
         let pulled = serde_json::to_value(DiagnosticsResponse {
-            result: DocumentDiagnosticsResult {
+            result: DiagnosticsReportBody {
                 diagnostics: Vec::new(),
                 positions_degraded: degraded,
                 enrichment: None,
@@ -5374,6 +5413,7 @@ mod tests {
             let params = Parameters(DiagnosticsParams {
                 file_path: PathBuf::from(path_str),
                 context: ResultContext::None,
+                include_related: false,
             });
             tokio::spawn(async move { mcp_server.get_diagnostics(params).await })
         };
@@ -10420,6 +10460,7 @@ sleep 0.3
                 .get_diagnostics(Parameters(DiagnosticsParams {
                     file_path: PathBuf::from(file_path.clone()),
                     context: ResultContext::None,
+                    include_related: false,
                 }))
                 .await
                 .map(|_| ()),

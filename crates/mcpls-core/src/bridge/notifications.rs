@@ -815,6 +815,7 @@ impl From<&Origin> for SourceOrigin {
 #[derive(Debug, Clone)]
 struct SourceEntry {
     info: DiagnosticInfo,
+    owner: ServerId,
     origin: SourceOrigin,
     freshness: Freshness,
 }
@@ -839,6 +840,7 @@ impl DiagnosticSources {
     /// report that was answered but not stored.
     pub(crate) fn with_pulled(
         mut self,
+        server: &ServerId,
         file: &Uri,
         version: Option<DocumentVersion>,
         diagnostics: BoundedDiagnostics,
@@ -852,6 +854,7 @@ impl DiagnosticSources {
                 version,
                 diagnostics: diagnostics.into_vec(),
             },
+            owner: server.clone(),
             origin: SourceOrigin::Pulled,
             freshness: Freshness::Current,
         });
@@ -885,7 +888,7 @@ impl DiagnosticSources {
     /// ```
     #[must_use]
     pub fn merge(self) -> Option<DiagnosticInfo> {
-        self.merge_for_context(false)
+        self.merge_for_context(false, None)
     }
 
     fn evidence(&self) -> DiagnosticEvidence {
@@ -946,7 +949,12 @@ impl DiagnosticSources {
     }
 
     /// Preserve source order for a context bundle; standalone diagnostics keep range order.
-    pub(crate) fn merge_for_context(self, bundle: bool) -> Option<DiagnosticInfo> {
+    /// When requested, record each retained diagnostic's producer in that order.
+    pub(crate) fn merge_for_context(
+        self,
+        bundle: bool,
+        mut owners: Option<&mut Vec<ServerId>>,
+    ) -> Option<DiagnosticInfo> {
         let mut evidence = self.evidence();
         let Self {
             requested, entries, ..
@@ -955,6 +963,9 @@ impl DiagnosticSources {
         if entries.len() <= 1 && !has_pulled {
             return entries.into_iter().next().map(|entry| {
                 let mut info = entry.info;
+                if let Some(owners) = owners {
+                    owners.extend(std::iter::repeat_n(entry.owner, info.diagnostics.len()));
+                }
                 info.evidence = evidence;
                 info
             });
@@ -978,40 +989,53 @@ impl DiagnosticSources {
             .partition(|entry| entry.origin.is_pulled());
         let pulled: Vec<LspDiagnostic> = pulled
             .into_iter()
-            .flat_map(|entry| entry.info.diagnostics)
+            .flat_map(|entry| {
+                if let Some(owners) = owners.as_mut() {
+                    owners.extend(std::iter::repeat_n(
+                        entry.owner,
+                        entry.info.diagnostics.len(),
+                    ));
+                }
+                entry.info.diagnostics
+            })
             .collect();
         let index = PulledIndex::new(&pulled);
         let mut seen: HashSet<Vec<u8>> = HashSet::new();
         let mut kept_pushed = Vec::new();
-        let pushed_items = pushed.into_iter().flat_map(|entry| {
-            let SourceEntry {
-                info, freshness, ..
-            } = entry;
-            info.diagnostics
-                .into_iter()
-                .enumerate()
-                .filter(move |(position, _)| !freshness.excludes(*position))
-                .map(|(_, diagnostic)| diagnostic)
-        });
-        for diagnostic in pushed_items {
-            if index.contains_same_problem(&diagnostic) {
-                continue;
-            }
-            // A serialization error cannot happen for a `Diagnostic`; keeping
-            // the item is the safe fallback.
-            if serde_json::to_vec(&diagnostic).map_or(true, |bytes| seen.insert(bytes)) {
-                kept_pushed.push(diagnostic);
+        for SourceEntry {
+            info,
+            owner,
+            freshness,
+            ..
+        } in pushed
+        {
+            for (position, diagnostic) in info.diagnostics.into_iter().enumerate() {
+                if freshness.excludes(position) || index.contains_same_problem(&diagnostic) {
+                    continue;
+                }
+                // Keep the diagnostic if serialization fails.
+                if serde_json::to_vec(&diagnostic).map_or(true, |bytes| seen.insert(bytes)) {
+                    if let Some(owners) = owners.as_mut() {
+                        owners.push(owner.clone());
+                    }
+                    kept_pushed.push(diagnostic);
+                }
             }
         }
         drop(index);
         let mut merged = pulled;
         merged.extend(kept_pushed);
         if !bundle {
-            merged.sort_by_key(|d| (point(d.range.start), point(d.range.end)));
+            sort_diagnostic_sources(&mut merged, owners.as_deref_mut());
         }
         let before_cap = merged.clone();
         cap_diagnostics_entry_size(&requested, &mut merged);
         if before_cap != merged {
+            // Capping may reorder or remove diagnostics. Discard the parallel
+            // producer list when its alignment is no longer known.
+            if let Some(owners) = owners {
+                owners.clear();
+            }
             evidence.truncated = true;
             evidence.omitted = None;
         }
@@ -1022,6 +1046,24 @@ impl DiagnosticSources {
             version,
             diagnostics: merged,
         })
+    }
+}
+
+fn sort_diagnostic_sources(
+    diagnostics: &mut Vec<LspDiagnostic>,
+    owners: Option<&mut Vec<ServerId>>,
+) {
+    let range_key =
+        |diagnostic: &LspDiagnostic| (point(diagnostic.range.start), point(diagnostic.range.end));
+    if let Some(owners) = owners {
+        let mut items: Vec<_> = std::mem::take(diagnostics)
+            .into_iter()
+            .zip(std::mem::take(owners))
+            .collect();
+        items.sort_by_key(|(diagnostic, _)| range_key(diagnostic));
+        (*diagnostics, *owners) = items.into_iter().unzip();
+    } else {
+        diagnostics.sort_by_key(range_key);
     }
 }
 
@@ -2414,6 +2456,7 @@ impl NotificationCache {
                 let entry = self.entries.get(&source)?;
                 Some(SourceEntry {
                     info: entry.info(),
+                    owner: entry.owner.clone(),
                     origin: SourceOrigin::from(&entry.origin),
                     freshness: self.push_freshness(&key, uri, entry),
                 })

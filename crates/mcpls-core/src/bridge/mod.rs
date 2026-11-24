@@ -13,7 +13,8 @@ mod signals;
 mod state;
 mod translator;
 pub(crate) use translator::{
-    CompletionOrigin, CompletionResolution, MAX_NORMALIZED_LOCATIONS, WorkspaceDiagnosticsReport,
+    CompletionOrigin, CompletionResolution, DiagnosticsView, MAX_NORMALIZED_LOCATIONS,
+    RelatedDiagnostics, WorkspaceDiagnosticsReport,
 };
 mod workspace_roots;
 

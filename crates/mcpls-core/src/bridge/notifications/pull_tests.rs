@@ -425,7 +425,7 @@ fn test_a_discarded_pull_hands_its_items_back() {
 
     let overlay = cache
         .diagnostic_sources(&file())
-        .with_pulled(&file(), Some(stamp.version()), items)
+        .with_pulled(&server(), &file(), Some(stamp.version()), items)
         .merge()
         .unwrap();
 
@@ -887,6 +887,7 @@ fn cache_overlay(items: Vec<LspDiagnostic>) -> DiagnosticSources {
     NotificationCache::new()
         .diagnostic_sources(&file())
         .with_pulled(
+            &server(),
             &file(),
             Some(DocumentVersion::new(1)),
             BoundedDiagnostics::unbounded(items),

@@ -291,6 +291,20 @@ pub(super) fn cap_diagnostics_entry_size(uri: &Uri, diagnostics: &mut Vec<LspDia
         return measured;
     }
 
+    // Related locations are optional. Give the complete compact report a
+    // chance to fit before removing any primary diagnostics.
+    let mut removed_related = false;
+    for diagnostic in &mut *diagnostics {
+        removed_related |= diagnostic.related_information.take().is_some();
+    }
+    if removed_related && let Some(measured) = measured_fit(diagnostics) {
+        warn!(
+            uri = %uri.as_ref(),
+            "diagnostics exceeded the cache cap; dropped related information"
+        );
+        return measured;
+    }
+
     let original_count = diagnostics.len();
 
     // Prefer dropping lower-severity diagnostics first (a stable sort, so

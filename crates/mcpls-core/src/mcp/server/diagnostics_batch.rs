@@ -10,6 +10,7 @@ use crate::dispatcher::DispatchError;
 use crate::mcp::parameters::Parameters;
 
 const RESULT_BYTES: usize = 131_072;
+const DIAGNOSTIC_BYTES: usize = 8_192;
 
 fn workspace_invalidated() -> McpError {
     McpError::new(
@@ -37,16 +38,16 @@ pub(super) fn paths(arguments: &Map<String, Value>) -> Result<Option<Vec<String>
     }
     if arguments
         .keys()
-        .any(|key| !matches!(key.as_str(), "file_paths" | "context"))
+        .any(|key| !matches!(key.as_str(), "file_paths" | "context" | "include_related"))
     {
         return Err(invalid("unknown diagnostics parameter"));
     }
-    // Reuse the existing context decoder, including its null/error semantics.
+    // Validate optional fields with the same decoder used for a single path.
     let mut probe = arguments.clone();
     probe.remove("file_paths");
     probe.insert("file_path".into(), json!("/diagnostics-envelope"));
     serde_json::from_value::<DiagnosticsParams>(Value::Object(probe))
-        .map_err(|_| invalid("invalid diagnostics context"))?;
+        .map_err(|_| invalid("invalid diagnostics parameters"))?;
     let array = arguments["file_paths"]
         .as_array()
         .ok_or_else(|| invalid("file_paths must be an array"))?;
@@ -187,6 +188,10 @@ impl McplsServer {
         let resident = lease.as_ref().map(|lease| &lease.resident);
         let invalidated = resident.map_or_default(|resident| resident.cancel());
         let context = arguments.get("context").cloned();
+        let include_related = arguments
+            .get("include_related")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let input_count = paths.len();
         let reads = stream::iter(paths.into_iter().zip(read_paths).enumerate().map(
             |(index, (path, path_buf))| {
@@ -211,7 +216,10 @@ impl McplsServer {
                                 .await
                                 .map_err(DispatchError::wire)?;
                         }
-                        let mut params = Map::from_iter([("file_path".into(), json!(path_buf))]);
+                        let mut params = Map::from_iter([
+                            ("file_path".into(), json!(path_buf)),
+                            ("include_related".into(), json!(include_related)),
+                        ]);
                         if let Some(context) = context {
                             params.insert("context".into(), context);
                         }
@@ -365,18 +373,20 @@ fn bound_results(outcomes: Vec<Outcome>) -> Result<BatchResponse, McpError> {
             omitted_diagnostics,
         } = &mut item.outcome
         {
-            for diagnostic in diagnostics {
+            for mut diagnostic in diagnostics {
                 let count = report.result.diagnostics.len();
                 if count == 100 || total == 256 {
                     continue;
                 }
+                let related = diagnostic.related.take();
                 let size = serde_json::to_vec(&diagnostic)
                     .map_err(|error| serialization_error(&error))?
                     .len();
                 let added = size.saturating_add(usize::from(count > 0));
-                if size > 8192 || bytes.saturating_add(added) > RESULT_BYTES {
+                if size > DIAGNOSTIC_BYTES || bytes.saturating_add(added) > RESULT_BYTES {
                     continue;
                 }
+                diagnostic.related = related;
                 report.result.diagnostics.push(diagnostic);
                 *omitted_diagnostics = omitted_diagnostics.saturating_sub(1);
                 total = total.saturating_add(1);
@@ -386,7 +396,32 @@ fn bound_results(outcomes: Vec<Outcome>) -> Result<BatchResponse, McpError> {
         }
     }
     batch.truncated = batch.results.iter().any(|item| item.truncated);
+    bound_related(&mut batch, bytes)?;
     Ok(batch)
+}
+
+// Spend the remaining budget only after selecting all compact primaries.
+fn bound_related(batch: &mut BatchResponse, mut bytes: usize) -> Result<(), McpError> {
+    for item in &mut batch.results {
+        if let BatchOutcome::Ok { report, .. } = &mut item.outcome {
+            for diagnostic in &mut report.result.diagnostics {
+                let Some(related) = diagnostic.related.take() else {
+                    continue;
+                };
+                let size = serde_json::to_vec(&diagnostic)
+                    .map_err(|error| serialization_error(&error))?
+                    .len();
+                let budget = DIAGNOSTIC_BYTES
+                    .saturating_sub(size)
+                    .min(RESULT_BYTES.saturating_sub(bytes));
+                if let Some((fitted, added)) = related.fit(budget) {
+                    diagnostic.related = Some(fitted);
+                    bytes = bytes.saturating_add(added);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn shape_schema(router: &mut ToolRouter<McplsServer>) {

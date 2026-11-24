@@ -2723,6 +2723,8 @@ async fn diagnostics_batch_preflight_rejects_before_start() {
         json!({"file_paths":[file,fixture.linked.join("file.py")]}),
         json!({"file_paths":[file,fixture.main.with_file_name("denied.py")]}),
         json!({"file_paths":[file],"context":"invalid"}),
+        json!({"file_path":file,"include_related":null}),
+        json!({"file_paths":[file],"include_related":"true"}),
     ] {
         assert!(
             call(&client, "get_diagnostics", args.clone())
@@ -2926,6 +2928,157 @@ async fn diagnostics_batch_bounds_output_without_rewriting_retained_diagnostics(
     }
     assert_eq!(batch["truncated"], true);
     assert!(serde_json::to_vec(&batch).unwrap().len() <= 131_072);
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+    dispatcher.shutdown().await;
+}
+
+/// Related entries keep their primary, use exact UTF-16, and cannot cross workspaces.
+#[cfg(unix)]
+#[tokio::test]
+async fn diagnostics_related_addresses_are_exact_and_workspace_scoped() {
+    let fixture = Fixture::new(4);
+    let file = fixture.main.join("file.py");
+    let target = fixture.main.join("target.py");
+    let outside = fixture.linked.join("file.py");
+    let alias = fixture.main.join("escape.py");
+    std::fs::write(&target, "🦀étarget = 1\n").unwrap();
+    std::os::unix::fs::symlink(&outside, &alias).unwrap();
+    // The fixture negotiates UTF-8 when workspace diagnostics are enabled.
+    std::fs::write(fixture.main.join(".workspace-diagnostics.json"), "{}").unwrap();
+    let uri = |path| url::Url::from_file_path(path).unwrap().to_string();
+    let target_uri = uri(&target);
+    let entry = |uri: &str, column, message: &str| {
+        json!({"message":message,"location":{
+            "uri":uri,"range":{"start":{"line":0,"character":column},
+                               "end":{"line":0,"character":column}}}})
+    };
+    let payload = fixture.main.join(".diagnostics.json");
+    let mut primaries = json!([
+        {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},
+         "message":"first","relatedInformation":[
+            entry(&target_uri, 6, "exact"),
+            entry(&target_uri, 1, "split code point"),
+            entry(&uri(&outside), 0, "other workspace"),
+            entry(&uri(&alias), 0, "symlink escape"),
+            entry("https://example.invalid/non-file", 0, "non-file"),
+            entry(&target_uri, 6, &"x".repeat(16_384))]},
+        {"range":{"start":{"line":0,"character":1},"end":{"line":0,"character":2}},
+         "message":"second","relatedInformation":[]}
+    ]);
+    std::fs::write(&payload, serde_json::to_vec(&primaries).unwrap()).unwrap();
+
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let compact = call(&client, "get_diagnostics", json!({"file_path":file}))
+        .await
+        .unwrap();
+    let disabled = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_path":file,"include_related":false}),
+    )
+    .await
+    .unwrap();
+    let expanded = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_paths":[file],"include_related":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(compact, disabled);
+    assert_eq!(compact["origin"], "pull");
+    assert!(compact["diagnostics"][0].get("related").is_none());
+    let report = &expanded["results"][0]["report"];
+    assert_eq!(report["diagnostics"][0]["message"], "first");
+    assert_eq!(
+        report["diagnostics"][0]["related"],
+        json!({"items":[
+        {"message":"exact","location":{"file_path":std::fs::canonicalize(&target).unwrap(),"line":1,"character":4}},
+        {"message":"split code point"}
+    ],"omitted":4})
+    );
+    assert_eq!(report["diagnostics"][1]["message"], "second");
+    assert_eq!(
+        report["diagnostics"][1]["related"],
+        json!({"items":[],"omitted":0})
+    );
+
+    // A single related item can exceed the entire cache entry budget.
+    primaries[0]["relatedInformation"] = json!([entry(&target_uri, 6, &"x".repeat(1024 * 1024))]);
+    std::fs::write(&payload, serde_json::to_vec(&primaries).unwrap()).unwrap();
+    let oversize = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_path":file,"include_related":true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(oversize["diagnostics"], compact["diagnostics"]);
+
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+    dispatcher.shutdown().await;
+}
+
+/// Batch enrichment must spend only the bytes left after selecting all primaries.
+#[tokio::test]
+async fn diagnostics_related_batch_preserves_compact_primary_selection() {
+    let fixture = Fixture::new(4);
+    let file = fixture.main.join("file.py");
+    let uri = url::Url::from_file_path(&file).unwrap().to_string();
+    let diagnostics: Vec<Value> = (0..120).map(|index| json!({
+        "range":{"start":{"line":index*5,"character":0},"end":{"line":index*5,"character":1}},
+        "severity":1,"code":format!("E{index}"),"message":format!("problem {index}"),
+        "relatedInformation":[{
+            "location":{"uri":uri,"range":{"start":{"line":0,"character":0},
+                                           "end":{"line":0,"character":1}}},
+            "message":"x".repeat(4096)
+        }]
+    })).collect();
+    std::fs::write(
+        fixture.main.join(".diagnostics.json"),
+        serde_json::to_vec(&diagnostics).unwrap(),
+    )
+    .unwrap();
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let compact = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_paths":[file,file,file]}),
+    )
+    .await
+    .unwrap();
+    let mut expanded = call(
+        &client,
+        "get_diagnostics",
+        json!({"file_paths":[file,file,file],"include_related":true}),
+    )
+    .await
+    .unwrap();
+    assert!(serde_json::to_vec(&expanded).unwrap().len() <= 131_072);
+    let mut retained_details = 0usize;
+    let mut omitted_details = 0usize;
+    for item in expanded["results"].as_array_mut().unwrap() {
+        for diagnostic in item["report"]["diagnostics"].as_array_mut().unwrap() {
+            assert!(serde_json::to_vec(&diagnostic).unwrap().len() <= 8192);
+            if let Some(related) = diagnostic.as_object_mut().unwrap().remove("related") {
+                let items = related["items"].as_array().unwrap();
+                assert_eq!(
+                    items.len() + usize::try_from(related["omitted"].as_u64().unwrap()).unwrap(),
+                    1
+                );
+                retained_details = retained_details.saturating_add(items.len());
+                omitted_details = omitted_details.saturating_add(usize::from(items.is_empty()));
+            }
+        }
+    }
+    assert!(retained_details > 0);
+    assert!(omitted_details > 0);
+    assert_eq!(expanded, compact);
+
     client.cancel().await.unwrap();
     task.await.unwrap();
     dispatcher.shutdown().await;

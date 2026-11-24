@@ -1122,11 +1122,13 @@ impl LspServer {
                     ..Default::default()
                 }),
                 folding_range: Some(Self::folding_range_capabilities()),
-                // typescript-language-server publishes nothing unless this object is present;
-                // only `versionSupport`, the one field the diagnostics cache retains.
+                // typescript-language-server publishes nothing unless this object is present.
                 publish_diagnostics: Some(lsp_types::PublishDiagnosticsClientCapabilities {
                     version_support: Some(true),
-                    ..Default::default()
+                    diagnostics_capabilities: lsp_types::DiagnosticsCapabilities {
+                        related_information: Some(true),
+                        ..Default::default()
+                    },
                 }),
                 selection_range: Some(lsp_types::SelectionRangeClientCapabilities {
                     dynamic_registration: Some(false),
@@ -1928,7 +1930,7 @@ mod tests {
     }
 
     #[test]
-    fn test_client_capabilities_advertises_publish_diagnostics_with_version_support_only() {
+    fn test_client_capabilities_advertises_versioned_diagnostics_with_related_information() {
         let capabilities = LspServer::client_capabilities(&PositionEncodings::DEFAULT, None)
             .text_document
             .and_then(|t| t.publish_diagnostics)
@@ -1938,7 +1940,10 @@ mod tests {
             capabilities,
             lsp_types::PublishDiagnosticsClientCapabilities {
                 version_support: Some(true),
-                ..Default::default()
+                diagnostics_capabilities: lsp_types::DiagnosticsCapabilities {
+                    related_information: Some(true),
+                    ..Default::default()
+                },
             }
         );
     }

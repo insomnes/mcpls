@@ -32,6 +32,8 @@ use crate::error::{Error, ErrorChain, Result};
 use crate::lsp::{ConnectionId, UnclassifiedError};
 use crate::util::{lock_std, run_detached};
 
+mod related;
+pub use related::RelatedDiagnostics;
 mod sweep;
 #[cfg(test)]
 pub use sweep::MAX_FAILED_PULLS_PER_STATE;
@@ -183,6 +185,7 @@ pub(super) struct PullRound {
     probe_failure: Option<Error>,
     /// The file's merged view with the report in it.
     pub(crate) merged: Option<DiagnosticInfo>,
+    related_owners: Vec<ServerId>,
     pub(crate) availability: DiagnosticsAvailability,
 }
 
@@ -264,6 +267,14 @@ pub(super) async fn diagnostic_to_mcp(
         message: message_as_str(&diag.message).to_string(),
         code: reported_code(diag).map(std::borrow::Cow::into_owned),
     }
+}
+
+/// Selects the document diagnostics behavior for the MCP caller.
+#[derive(Clone, Copy)]
+pub enum DiagnosticsView {
+    Standalone,
+    WithRelated,
+    Bundle,
 }
 
 impl Translator {
@@ -385,18 +396,25 @@ impl Translator {
         context: ResultContext,
         notification_cache: &Mutex<NotificationCache>,
     ) -> Result<DiagnosticsAnswer> {
-        self.handle_validated_diagnostics_for_context(path, context, notification_cache, false)
-            .await
+        self.handle_validated_diagnostics_for_context(
+            path,
+            context,
+            notification_cache,
+            DiagnosticsView::Standalone,
+        )
+        .await
+        .map(|(answer, _)| answer)
     }
 
-    /// Bundle-only order and known-empty-cache semantics; other callers retain existing behavior.
+    /// Reads the retained document diagnostics and optional related details in the same order.
     pub(crate) async fn handle_validated_diagnostics_for_context(
         &self,
         path: &WorkspacePath,
         context: ResultContext,
         notification_cache: &Mutex<NotificationCache>,
-        bundle: bool,
-    ) -> Result<DiagnosticsAnswer> {
+        view: DiagnosticsView,
+    ) -> Result<(DiagnosticsAnswer, Vec<Option<RelatedDiagnostics>>)> {
+        let bundle = matches!(view, DiagnosticsView::Bundle);
         let doc = self
             .prepare_document_for_path(path, ToolKind::Diagnostics)
             .await?;
@@ -406,10 +424,11 @@ impl Translator {
             origin,
             failure,
             merged: diag_info,
+            related_owners,
             availability,
             ..
         } = self
-            .pull_round_for_context(&doc, notification_cache, bundle)
+            .pull_round_for_context(&doc, notification_cache, view)
             .await;
 
         let merged = Self::diagnostics_from_cache_entry(
@@ -432,15 +451,25 @@ impl Translator {
         } = self
             .contextualize_diagnostics(uri, merged.diagnostics, context, merged.positions_degraded)
             .await;
-        Ok(DiagnosticsAnswer {
-            result: DocumentDiagnosticsResult {
-                diagnostics,
-                positions_degraded,
-                enrichment,
+        let related = match (&diag_info, view) {
+            (Some(info), DiagnosticsView::WithRelated) => {
+                self.related_diagnostics(&info.diagnostics, &related_owners)
+                    .await
+            }
+            _ => Vec::new(),
+        };
+        Ok((
+            DiagnosticsAnswer {
+                result: DocumentDiagnosticsResult {
+                    diagnostics,
+                    positions_degraded,
+                    enrichment,
+                },
+                availability,
+                origin,
             },
-            availability,
-            origin,
-        })
+            related,
+        ))
     }
 
     pub(crate) async fn refresh_delta_route(&self, path: &WorkspacePath) -> Result<()> {
@@ -463,7 +492,9 @@ impl Translator {
         let doc = self
             .prepare_document_for_path(path, ToolKind::Diagnostics)
             .await?;
-        let round = self.pull_round_for_context(&doc, cache, false).await;
+        let round = self
+            .pull_round_for_context(&doc, cache, DiagnosticsView::Standalone)
+            .await;
         if let Some(error) = round.failure.or(round.probe_failure)
             && round.merged.is_none()
         {
@@ -499,7 +530,7 @@ impl Translator {
         doc: &PreparedDocument,
         notification_cache: &Mutex<NotificationCache>,
     ) -> PullRound {
-        self.pull_round_for_context(doc, notification_cache, false)
+        self.pull_round_for_context(doc, notification_cache, DiagnosticsView::Standalone)
             .await
     }
 
@@ -507,8 +538,9 @@ impl Translator {
         &self,
         doc: &PreparedDocument,
         notification_cache: &Mutex<NotificationCache>,
-        bundle: bool,
+        view: DiagnosticsView,
     ) -> PullRound {
+        let bundle = matches!(view, DiagnosticsView::Bundle);
         let (server_id, uri) = (doc.server_id(), doc.uri());
         let support = self.pull_support(server_id);
 
@@ -547,7 +579,11 @@ impl Translator {
         };
         // Resource notifications retain the standalone normalized order.
         let notification_merged = (bundle && wiring.is_some()).then(|| sources.clone().merge());
-        let merged = sources.merge_for_context(bundle);
+        let mut related_owners = Vec::new();
+        let merged = sources.merge_for_context(
+            bundle,
+            matches!(view, DiagnosticsView::WithRelated).then_some(&mut related_owners),
+        );
         let continuity = pull_kind != "unchanged"
             || merged
                 .as_ref()
@@ -587,6 +623,7 @@ impl Translator {
             failure,
             probe_failure,
             merged,
+            related_owners,
             availability,
         }
     }
@@ -733,7 +770,7 @@ impl Translator {
         let unstored = |cache: &NotificationCache, items, version| PullSettlement {
             sources: cache
                 .diagnostic_sources(uri)
-                .with_pulled(uri, version, items),
+                .with_pulled(server_id, uri, version, items),
             storage: PullStorage::NotStored,
             evicted: Vec::new(),
             availability: DiagnosticsAvailability::Published,

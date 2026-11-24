@@ -599,8 +599,12 @@ impl McplsServer {
                     .await,
                 ),
                 "diagnostics" if range.is_some() => value(
-                    self.diagnostics_for_context(filepath, ResultContext::None, true)
-                        .await,
+                    self.diagnostics_for_context(
+                        filepath,
+                        ResultContext::None,
+                        crate::bridge::DiagnosticsView::Bundle,
+                    )
+                    .await,
                 ),
                 "inlay_hints" if range.is_some() => {
                     let range = range

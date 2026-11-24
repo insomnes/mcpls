@@ -400,7 +400,7 @@ impl Translator {
         Ok(Some(report))
     }
 
-    async fn workspace_diagnostic_path(&self, uri: &Uri) -> Option<WorkspacePath> {
+    pub(super) async fn workspace_diagnostic_path(&self, uri: &Uri) -> Option<WorkspacePath> {
         let path = ClientPath::try_from(uri_to_path(uri)?).ok()?;
         let canonical = self.validate_path(&path).await.ok()?;
         tokio::fs::symlink_metadata(canonical.as_path())
