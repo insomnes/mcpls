@@ -10329,10 +10329,16 @@ sleep 0.3
                 || "get_workspace_status".to_owned(),
                 |prefix| format!("{prefix}_get_workspace_status"),
             );
-            assert_eq!(
-                tools.iter().any(|tool| tool["name"] == workspace_status),
-                dispatcher_mode
-            );
+            let status = tools.iter().find(|tool| tool["name"] == workspace_status);
+            if dispatcher_mode {
+                let status = status.expect("dispatcher catalog is missing workspace status");
+                assert_eq!(
+                    status["outputSchema"]["type"], "object",
+                    "{workspace_status}: outputSchema"
+                );
+            } else {
+                assert!(status.is_none(), "{workspace_status}: standalone catalog");
+            }
             for tool in tools {
                 let name = &tool["name"];
                 assert_eq!(tool["inputSchema"]["type"], "object", "{name}: inputSchema");
