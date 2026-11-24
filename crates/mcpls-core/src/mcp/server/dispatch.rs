@@ -630,7 +630,8 @@ impl McplsServer {
         } else {
             std::collections::HashMap::new()
         };
-        let binding_tool = if name == "resolve_completion" {
+        // A selected item follows the provider and generation retained by its handler.
+        let binding_tool = if matches!(name.as_str(), "resolve_completion" | "resolve_inlay_hint") {
             None
         } else if bundle_calls {
             Some(crate::config::ToolKind::CallHierarchy)
