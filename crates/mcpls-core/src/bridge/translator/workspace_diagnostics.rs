@@ -1,7 +1,7 @@
 //! Fresh workspace pulls, independent of the document diagnostic cache.
 
 use lsp_types::{
-    Code, DiagnosticOptions, DiagnosticProvider, Message, Uri, WorkspaceDiagnosticParams,
+    Code, DiagnosticOptions, DiagnosticProvider, Message, WorkspaceDiagnosticParams,
     WorkspaceDiagnosticReport, WorkspaceDiagnosticRequest, WorkspaceDocumentDiagnosticReport,
 };
 use schemars::JsonSchema;
@@ -11,9 +11,7 @@ use super::Translator;
 use super::dto::{MAX_POSITION_VALUE, Position};
 use super::encoding_ctx::line_read_budget;
 use crate::bridge::encoding::{PositionEncoding, ServerColumn};
-use crate::bridge::{
-    ClientPath, DocumentTracker, Utf16Column, WorkspacePath, WorkspaceRoots, uri_to_path,
-};
+use crate::bridge::{DocumentTracker, Utf16Column, WorkspacePath, WorkspaceRoots};
 use crate::config::ServerId;
 use crate::error::{Error, Result};
 use crate::redaction::Redactions;
@@ -350,7 +348,7 @@ impl Translator {
             if items.as_ref().is_some_and(Vec::is_empty) {
                 continue;
             }
-            let Some(path) = self.workspace_diagnostic_path(&uri).await else {
+            let Some(path) = self.workspace_location_path(&uri).await else {
                 continue;
             };
             if directory.is_some_and(|directory| !path.as_path().starts_with(directory.as_path())) {
@@ -398,16 +396,6 @@ impl Translator {
             report.status = Status::Partial;
         }
         Ok(Some(report))
-    }
-
-    pub(super) async fn workspace_diagnostic_path(&self, uri: &Uri) -> Option<WorkspacePath> {
-        let path = ClientPath::try_from(uri_to_path(uri)?).ok()?;
-        let canonical = self.validate_path(&path).await.ok()?;
-        tokio::fs::symlink_metadata(canonical.as_path())
-            .await
-            .ok()?
-            .is_file()
-            .then_some(canonical)
     }
 }
 

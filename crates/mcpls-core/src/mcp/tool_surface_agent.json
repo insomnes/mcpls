@@ -5909,7 +5909,7 @@
   {
     "name": "get_inlay_hints",
     "title": "Inlay Hints",
-    "description": "Inlay hints in range. Positions are 1-based. Kind 1 is a type and kind 2 is a parameter. Capped at a fixed maximum; `truncated: true` on the result means more hints exist than are returned. The end line must exist in the file; a line past the end is rejected as invalid params. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
+    "description": "Inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -5929,6 +5929,11 @@
         "file_path": {
           "description": "Absolute path to the file.",
           "type": "string"
+        },
+        "include_targets": {
+          "default": false,
+          "description": "Include ordered label parts and ephemeral selection references. Defaults to false.",
+          "type": "boolean"
         },
         "start_character": {
           "description": "Start character (1-based).",
@@ -5954,47 +5959,6 @@
     },
     "outputSchema": {
       "$defs": {
-        "InlayHintEntry": {
-          "properties": {
-            "kind": {
-              "format": "uint32",
-              "minimum": 0,
-              "type": [
-                "integer",
-                "null"
-              ]
-            },
-            "label": {
-              "type": "string"
-            },
-            "padding_left": {
-              "type": [
-                "boolean",
-                "null"
-              ]
-            },
-            "padding_right": {
-              "type": [
-                "boolean",
-                "null"
-              ]
-            },
-            "position": {
-              "$ref": "#/$defs/Position2D"
-            },
-            "tooltip": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "position",
-            "label"
-          ],
-          "type": "object"
-        },
         "Position2D": {
           "properties": {
             "character": {
@@ -6031,7 +5995,87 @@
       "properties": {
         "hints": {
           "items": {
-            "$ref": "#/$defs/InlayHintEntry"
+            "properties": {
+              "hint_ref": {
+                "type": "string"
+              },
+              "kind": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "label_parts": {
+                "items": {
+                  "properties": {
+                    "location": {
+                      "properties": {
+                        "character": {
+                          "format": "uint32",
+                          "maximum": 1000000,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "file_path": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "format": "uint32",
+                          "maximum": 1000000,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "file_path",
+                        "line",
+                        "character"
+                      ],
+                      "type": "object"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "padding_left": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "padding_right": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "position": {
+                "$ref": "#/$defs/Position2D"
+              },
+              "tooltip": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "position",
+              "label"
+            ],
+            "type": "object"
           },
           "type": "array"
         },
@@ -12289,6 +12333,160 @@
     },
     "annotations": {
       "title": "Resolve Completion",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true
+    }
+  },
+  {
+    "name": "resolve_inlay_hint",
+    "title": "Resolve Inlay Hint",
+    "description": "Resolve one inlay hint using the original absolute file_path and exact hint_ref in the same session. Returns resolved with a hint or unsupported with hint:null. List again if stale. Follow a part location with get_symbol_context and sections:[source].",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "file_path": {
+          "type": "string"
+        },
+        "hint_ref": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_path",
+        "hint_ref"
+      ],
+      "type": "object"
+    },
+    "outputSchema": {
+      "$defs": {
+        "Position2D": {
+          "properties": {
+            "character": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "line": {
+              "format": "uint32",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "line",
+            "character"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "hint": {
+          "properties": {
+            "hint_ref": {
+              "type": "string"
+            },
+            "kind": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "label": {
+              "type": "string"
+            },
+            "label_parts": {
+              "items": {
+                "properties": {
+                  "location": {
+                    "properties": {
+                      "character": {
+                        "format": "uint32",
+                        "maximum": 1000000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "file_path": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "format": "uint32",
+                        "maximum": 1000000,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file_path",
+                      "line",
+                      "character"
+                    ],
+                    "type": "object"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "padding_left": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "padding_right": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "position": {
+              "$ref": "#/$defs/Position2D"
+            },
+            "tooltip": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "position",
+            "label"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "status": {
+          "enum": [
+            "resolved",
+            "unsupported"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "hint"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Resolve Inlay Hint",
       "readOnlyHint": true,
       "destructiveHint": false,
       "idempotentHint": true

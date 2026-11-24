@@ -21,7 +21,11 @@ use super::dto::{CheckedHierarchyItem, Position, PositionRange};
 use super::encoding_ctx::EncodingCtx;
 use super::hierarchy::{LspHierarchyItem, hierarchy_item_to_lsp};
 use super::routing::{Capability, DisclosedCapability, IndexingGate, PreparedDocument};
-use crate::bridge::{ClientPath, Indexed, IndexingSignal};
+use crate::bridge::encoding::ServerColumn;
+use crate::bridge::{
+    ClientPath, Indexed, IndexingSignal, MAX_POSITION_VALUE, PositionEncoding, Utf16Column,
+    WorkspacePath, uri_to_path,
+};
 use crate::config::ServerId;
 use crate::error::Result;
 use crate::lsp::{LspClient, UnclassifiedError};
@@ -468,7 +472,6 @@ macro_rules! disclosed_requests {
 
 disclosed_requests!(
     lsp_types::SignatureHelpRequest => SignatureHelp,
-    lsp_types::InlayHintRequest => InlayHints,
     lsp_types::CallHierarchyPrepareRequest => CallHierarchy,
     lsp_types::TypeHierarchyPrepareRequest => TypeHierarchy,
 );
@@ -579,6 +582,10 @@ impl<'a> DisclosedDocument<'a> {
         Self { translator, doc }
     }
 
+    pub(super) fn selection_origin(&self) -> Option<super::assist::SelectionOrigin> {
+        self.translator.selection_origin(&self.doc)
+    }
+
     pub(super) const fn server_id(&self) -> &ServerId {
         self.doc.server_id()
     }
@@ -616,6 +623,46 @@ impl std::fmt::Debug for DisclosedDocument<'_> {
 }
 
 impl Translator {
+    pub(super) async fn workspace_location_path(
+        &self,
+        uri: &lsp_types::Uri,
+    ) -> Option<WorkspacePath> {
+        let path = ClientPath::try_from(uri_to_path(uri)?).ok()?;
+        let canonical = self.validate_path(&path).await.ok()?;
+        tokio::fs::symlink_metadata(canonical.as_path())
+            .await
+            .ok()?
+            .is_file()
+            .then_some(canonical)
+    }
+
+    pub(super) async fn exact_source_position(
+        &self,
+        path: &WorkspacePath,
+        encoding: PositionEncoding,
+        start: lsp_types::Position,
+        source_bytes: &mut u64,
+    ) -> Option<Position> {
+        let line = start.line.checked_add(1)?;
+        if *source_bytes == 0 || line > MAX_POSITION_VALUE {
+            return None;
+        }
+        let read = self
+            .document_tracker
+            .read_line_contained(&self.workspace_roots, path, start.line, *source_bytes)
+            .await;
+        *source_bytes = source_bytes.saturating_sub(read.bytes_read);
+        let text = read.text?;
+        let column = ServerColumn::new(start.character, encoding);
+        let byte = column.byte_offset_in(&text).ok()?;
+        // The generic conversion can round up a split UTF-16 surrogate.
+        if ServerColumn::at_byte(&text, byte, encoding).ok()? != column {
+            return None;
+        }
+        let utf16 = Utf16Column::at_byte(&text, byte).ok()?.get();
+        Position::from_client(line, utf16.checked_add(1)?).ok()
+    }
+
     /// Never waits: ungated tools disclose the indexing state rather than gate
     /// on it. Samples nothing for a translator without a notification cache.
     pub(super) async fn sample_indexing(&self, server_id: &ServerId) -> IndexingSignal {
@@ -717,7 +764,7 @@ impl Translator {
         let result = doc.request::<R>(params).await?;
         Ok(Positioned { result, ctx, doc })
     }
-    async fn ranged_params<P: FromRange>(
+    pub(super) async fn ranged_params<P: FromRange>(
         &self,
         server_id: &ServerId,
         uri: &lsp_types::Uri,
@@ -761,32 +808,6 @@ impl Translator {
         Ok(Positioned { result, ctx, doc })
     }
 
-    /// As [`Self::range_request`] for a name-resolving tool that discloses
-    /// indexing instead of gating on it; the result is [`Indexed`].
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`Self::prepare_disclosed_document`] and
-    /// [`DisclosedDocument::request`].
-    pub(super) async fn disclosed_range_request<R>(
-        &self,
-        file_path: &ClientPath,
-        range: PositionRange,
-        extra: <R::Params as FromRange>::Extra,
-    ) -> Result<Positioned<Indexed<R::Result>, DisclosedDocument<'_>>>
-    where
-        R: DisclosedRequest,
-        R::Params: FromRange,
-    {
-        let doc = self
-            .prepare_disclosed_document(file_path, R::CAPABILITY, &[range.start(), range.end()])
-            .await?;
-        let (ctx, params) = self
-            .ranged_params::<R::Params>(doc.server_id(), doc.uri(), range, extra)
-            .await;
-        let result = doc.request::<R>(params).await?;
-        Ok(Positioned { result, ctx, doc })
-    }
     /// Resolves, gates and queries one level around a hierarchy `item`.
     ///
     /// The returned document's URI is the canonical one the request carried,

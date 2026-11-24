@@ -305,6 +305,9 @@ impl McplsServer {
         if name == "resolve_completion" {
             super::completion::validate_resolve_arguments(arguments)?;
         }
+        if name == "resolve_inlay_hint" {
+            super::inlay_hints::validate_resolve_arguments(arguments)?;
+        }
         if name == "get_workspace_diagnostics" {
             workspace_diagnostics_server(arguments)?;
             if arguments
@@ -549,6 +552,7 @@ impl McplsServer {
                     | "get_server_messages"
                     | "get_cached_diagnostics"
                     | "resolve_completion"
+                    | "resolve_inlay_hint"
                     | "restart_server"
             );
         let tool = super::McpTool::ALL
@@ -1019,6 +1023,7 @@ impl McplsServer {
             .diagnostics_generation
             .clone_from(&lease.resident.generation);
         server.completion_refs = self.completion_refs.clone();
+        server.inlay_hint_refs = self.inlay_hint_refs.clone();
         let server = Arc::new(server);
         sessions.insert(lease.resident.generation.clone(), server.clone());
         drop(sessions);

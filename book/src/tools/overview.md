@@ -28,7 +28,7 @@ when the selected language server cannot perform it. Check
 
 | Task | Tools |
 |------|-------|
-| [Read and navigate code](code-intelligence.md) | `get_symbol_context`, `get_hover`, `get_definition`, `get_references`, `get_completions`, `resolve_completion`, `get_document_symbols`, `get_document_outline`, `workspace_symbol_search`, `get_document_highlights`, `get_signature_help`, `get_inlay_hints` |
+| [Read and navigate code](code-intelligence.md) | `get_symbol_context`, `get_hover`, `get_definition`, `get_references`, `get_completions`, `resolve_completion`, `get_document_symbols`, `get_document_outline`, `workspace_symbol_search`, `get_document_highlights`, `get_signature_help`, `get_inlay_hints`, `resolve_inlay_hint` |
 | [Diagnostics and formatting](diagnostics.md) | `get_diagnostics`, `get_workspace_diagnostics`, `diagnostics_delta`, `get_cached_diagnostics`, `format_document`, `format_range`, `get_folding_ranges`, `get_selection_ranges` |
 | [Refactor](refactoring.md) | `rename_symbol`, `preview_file_move`, `get_code_actions` |
 | [Hierarchies and navigation](hierarchies.md) | `go_to_implementation`, `go_to_type_definition`, `go_to_declaration`, `get_incoming_calls`, `get_outgoing_calls`, `get_call_graph`, `prepare_type_hierarchy`, `get_supertypes`, `get_subtypes` |

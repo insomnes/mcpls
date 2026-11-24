@@ -81,11 +81,12 @@ pub use translator::{
 pub(crate) use translator::{
     CallGraphOptions, CallGraphStart, CallHierarchyPrepareResult, CallPathFilter,
     CodeActionsResult, DiagnosticsRole, FileMoveResult, HierarchyOrigin, IncomingCallsResult,
-    InlayHintsResult, Interest, MAX_COMPANION_FILES, MAX_SWEPT_FILES_PER_TICK,
-    NotificationReceivers, NotificationWiring, OutgoingCallsResult, SWEEP_INTERVAL,
-    ServerLogsResult, ServerMessagesResult, ServerStatus as WorkspaceSymbolServerStatus,
-    SignatureHelpResult, SweepContext, SweepMemo, ToolSupportSnapshot, WorkspaceSymbolGuidance,
-    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, call_graph,
+    InlayHintEntry, InlayHintResolution, InlayHintsResult, Interest, MAX_COMPANION_FILES,
+    MAX_RETAINED_INLAY_HINTS, MAX_SWEPT_FILES_PER_TICK, NotificationReceivers, NotificationWiring,
+    OutgoingCallsResult, SWEEP_INTERVAL, SelectionOrigin, ServerLogsResult, ServerMessagesResult,
+    ServerStatus as WorkspaceSymbolServerStatus, SignatureHelpResult, SweepContext, SweepMemo,
+    ToolSupportSnapshot, WorkspaceSymbolGuidance, WorkspaceSymbolGuidanceReason,
+    WorkspaceSymbolResult, call_graph,
 };
 #[cfg(test)]
 pub(crate) use workspace_roots::{CanonicalizeFn, ProcessCwd};

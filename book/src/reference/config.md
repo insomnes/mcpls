@@ -322,7 +322,7 @@ Restricts a server to exactly the listed routing values; unset means catch-all, 
 | `call_hierarchy` | `get_incoming_calls`, `get_outgoing_calls`, `get_call_graph` |
 | `type_hierarchy` | `prepare_type_hierarchy`, `get_supertypes`, `get_subtypes` |
 | `document_highlights` | `get_document_highlights` |
-| `inlay_hints` | `get_inlay_hints` |
+| `inlay_hints` | `get_inlay_hints`, `resolve_inlay_hint` |
 | `selection_range` | `get_selection_ranges` |
 | `folding_range` | `get_folding_ranges` |
 

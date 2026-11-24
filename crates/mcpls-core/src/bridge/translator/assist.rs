@@ -7,15 +7,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Translator;
+#[cfg(test)]
+use super::dto::InlayHintsResult;
 use super::dto::{
-    Completion, CompletionTrigger, CompletionsResult, InlayHintEntry, InlayHintsResult, Position,
-    PositionRange, SignatureHelpResult, SignatureInfo, SignatureParameter, lsp_kind_to_u32,
+    Completion, CompletionTrigger, CompletionsResult, Position, SignatureHelpResult, SignatureInfo,
+    SignatureParameter, lsp_kind_to_u32,
 };
-use super::navigation::ItemBudget;
 use super::positioned::{Positioned, budgeted};
-use super::routing::{Capability, IndexingGate};
+use super::routing::{Capability, IndexingGate, PreparedDocument};
 use crate::bridge::encoding::{LabelOffsets, PositionEncoding, ServerColumn, Utf16Column};
-use crate::bridge::state::SweepState;
+use crate::bridge::state::{InFlightGuard, PathLockGuard, SweepState};
 use crate::bridge::{Access, ClientPath, Indexed, OpenRequest, WorkspacePath};
 use crate::config::ServerId;
 use crate::error::Result;
@@ -170,13 +171,15 @@ enum RawCompletionResponse {
     },
 }
 
-/// The file and live LSP connection that produced one completion list.
-pub struct CompletionOrigin {
+/// The versioned file and live provider that produced a selectable result.
+pub struct SelectionOrigin {
     pub(crate) path: PathBuf,
-    server: ServerId,
+    pub(super) server: ServerId,
     connection: ConnectionId,
     document: SweepState,
 }
+
+pub type CompletionOrigin = SelectionOrigin;
 
 pub struct CompletionCandidate {
     pub(crate) display: Completion,
@@ -349,9 +352,7 @@ impl Translator {
                 &[position],
             )
             .await?;
-        let document = self
-            .document_tracker
-            .sweep_state(doc.path(), doc.server_id());
+        let origin = self.selection_origin(&doc);
         let (ctx, params) = self
             .positioned_params::<lsp_types::CompletionParams>(
                 doc.server_id(),
@@ -377,21 +378,9 @@ impl Translator {
         let prefix = self.completion_prefix(doc.path(), position);
         let items = rank_completions(items, &prefix, |(item, _)| item);
         let positions_degraded = ctx.positions_degraded();
-        let origin = document
-            .filter(|state| matches!(state, SweepState::Current { .. }))
-            .filter(|state| {
-                positions_degraded.is_none()
-                    && self
-                        .document_tracker
-                        .sweep_state(doc.path(), doc.server_id())
-                        == Some(*state)
-            })
-            .map(|document| CompletionOrigin {
-                path: doc.path().to_path_buf(),
-                server: doc.server_id().clone(),
-                connection: doc.client().connection_id(),
-                document,
-            });
+        let origin = origin.filter(|origin| {
+            positions_degraded.is_none() && self.selection_document_is_current(origin)
+        });
         let items = completion_result(items, limit, provider_is_incomplete, positions_degraded)
             .map_items(|(item, raw)| {
                 let item_bytes = origin
@@ -413,7 +402,29 @@ impl Translator {
             .map_or_default(|line| typed_prefix(&line, position.lsp_character()).to_owned())
     }
 
-    fn completion_connection(&self, origin: &CompletionOrigin) -> Option<(LspClient, bool)> {
+    pub(super) fn selection_origin(&self, doc: &PreparedDocument) -> Option<SelectionOrigin> {
+        let document = self
+            .document_tracker
+            .sweep_state(doc.path(), doc.server_id())?;
+        matches!(document, SweepState::Current { .. }).then(|| SelectionOrigin {
+            path: doc.path().to_path_buf(),
+            server: doc.server_id().clone(),
+            connection: doc.client().connection_id(),
+            document,
+        })
+    }
+
+    pub(super) fn selection_document_is_current(&self, origin: &SelectionOrigin) -> bool {
+        self.document_tracker
+            .sweep_state(&origin.path, &origin.server)
+            == Some(origin.document)
+    }
+
+    pub(super) fn selection_connection(
+        &self,
+        origin: &SelectionOrigin,
+        supports_resolve: impl FnOnce(&lsp_types::ServerCapabilities) -> bool,
+    ) -> Option<(LspClient, bool)> {
         let mut servers = lock_std(&self.servers);
         let client = servers.client(&origin.server)?;
         if client.connection_id() != origin.connection {
@@ -423,13 +434,40 @@ impl Translator {
         if server.is_dead().unwrap_or(true) {
             return None;
         }
-        let supported = server
-            .capabilities()
-            .completion_provider
-            .as_ref()
-            .is_some_and(|options| options.resolve_provider == Some(true));
+        let supported = supports_resolve(server.capabilities());
         drop(servers);
         Some((client, supported))
+    }
+
+    pub(super) async fn pin_selected_document(
+        &self,
+        path: &WorkspacePath,
+        origin: &SelectionOrigin,
+        client: &LspClient,
+    ) -> Result<Option<(InFlightGuard, PathLockGuard<'_>)>> {
+        let in_flight = self.document_tracker.mark_in_flight(path.as_path());
+        let guard = self
+            .document_tracker
+            .pin_current(
+                OpenRequest::new(
+                    path,
+                    &self.workspace_roots,
+                    &origin.server,
+                    client,
+                    Access::Probe,
+                ),
+                origin.document,
+            )
+            .await?;
+        Ok(guard.map(|guard| (in_flight, guard)))
+    }
+
+    fn completion_connection(&self, origin: &CompletionOrigin) -> Option<(LspClient, bool)> {
+        self.selection_connection(origin, |caps| {
+            caps.completion_provider
+                .as_ref()
+                .is_some_and(|options| options.resolve_provider == Some(true))
+        })
     }
 
     pub(crate) async fn handle_resolve_completion(
@@ -441,21 +479,7 @@ impl Translator {
         let Some((client, supported)) = self.completion_connection(origin) else {
             return Ok(CompletionResolution::Stale);
         };
-        let _in_flight = self.document_tracker.mark_in_flight(path.as_path());
-        let Some(_document) = self
-            .document_tracker
-            .pin_current(
-                OpenRequest::new(
-                    path,
-                    &self.workspace_roots,
-                    &origin.server,
-                    &client,
-                    Access::Probe,
-                ),
-                origin.document,
-            )
-            .await?
-        else {
+        let Some(_document) = self.pin_selected_document(path, origin, &client).await? else {
             return Ok(CompletionResolution::Stale);
         };
         // Refreshing the document can await I/O. Revalidate the connection before sending.
@@ -535,68 +559,6 @@ impl Translator {
         };
 
         Ok(Indexed::new(result, indexing))
-    }
-
-    /// Handle inlay hints request (`textDocument/inlayHint`).
-    ///
-    /// Returns inferred type and parameter annotations the editor would render inline.
-    /// Output positions are in MCP 1-based form.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the LSP request fails, the file cannot be opened,
-    /// or the routed server does not advertise `inlayHintProvider` support.
-    pub async fn handle_inlay_hints(
-        &self,
-        file_path: ClientPath,
-        range: PositionRange,
-    ) -> Result<Indexed<InlayHintsResult>> {
-        let Positioned {
-            result:
-                Indexed {
-                    result: response,
-                    indexing,
-                },
-            ctx,
-            doc,
-        } = self
-            .disclosed_range_request::<lsp_types::InlayHintRequest>(&file_path, range, ())
-            .await?;
-        let uri = doc.uri();
-
-        let mut budget = ItemBudget::new();
-        let lsp_hints = budget.admit(response.unwrap_or_default());
-        let mut hints = Vec::with_capacity(lsp_hints.len());
-        for hint in lsp_hints {
-            let position = ctx.to_mcp(uri, hint.position).await;
-            let label = match hint.label {
-                lsp_types::Label::String(s) => s,
-                lsp_types::Label::InlayHintLabelPartList(parts) => {
-                    parts.into_iter().map(|p| p.value).collect::<String>()
-                }
-            };
-            let tooltip = hint.tooltip.map(|t| match t {
-                lsp_types::Tooltip::String(s) => s,
-                lsp_types::Tooltip::MarkupContent(m) => m.value,
-            });
-            hints.push(InlayHintEntry {
-                position,
-                label,
-                kind: hint.kind.map(lsp_kind_to_u32),
-                padding_left: hint.padding_left,
-                padding_right: hint.padding_right,
-                tooltip,
-            });
-        }
-
-        Ok(Indexed::new(
-            InlayHintsResult {
-                hints,
-                truncated: budget.truncated(),
-                positions_degraded: ctx.positions_degraded(),
-            },
-            indexing,
-        ))
     }
 }
 

@@ -1481,7 +1481,11 @@ impl TryFrom<RestartServerWire> for RestartServerParams {
 range_wire! {
     /// Wire form of [`InlayHintsParams`].
     #[schemars(description = "Parameters for getting inlay hints in a range.")]
-    InlayHintsWire {}
+    InlayHintsWire {
+        /// Include ordered label parts and ephemeral selection references. Defaults to false.
+        #[serde(default)]
+        include_targets: bool,
+    }
 }
 
 /// Parameters for the `get_inlay_hints` tool.
@@ -1493,6 +1497,8 @@ pub struct InlayHintsParams {
     pub file_path: PathBuf,
     /// Range in the file to operate on.
     pub range: RangeParams,
+    /// Include label parts and selection references.
+    pub include_targets: bool,
 }
 
 impl From<InlayHintsWire> for InlayHintsParams {
@@ -1501,8 +1507,20 @@ impl From<InlayHintsWire> for InlayHintsParams {
         Self {
             file_path: wire.file_path,
             range,
+            include_targets: wire.include_targets,
         }
     }
+}
+
+/// Parameters for the `resolve_inlay_hint` tool.
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResolveInlayHintParams {
+    /// Original absolute path from the inlay hints query.
+    pub file_path: PathBuf,
+    /// Reference returned with the selected hint.
+    #[schemars(length(min = 1, max = 256))]
+    pub hint_ref: String,
 }
 
 #[cfg(test)]

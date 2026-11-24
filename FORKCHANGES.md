@@ -35,6 +35,10 @@ This fork is version `0.10.0+insomnes.1`. It merges the complete upstream
   request `include_completion_refs: true` and pass one reference and its original
   file to `resolve_completion` in the same session. It returns bounded display
   fields from the original provider. List again if the reference becomes stale.
+- Set `include_targets: true` on `get_inlay_hints` to receive ordered label
+  parts and their workspace source locations. Pass one hint's reference and
+  original file to `resolve_inlay_hint` for deferred locations. Follow an
+  emitted location through `get_symbol_context` with `sections: ["source"]`.
 - Diagnostic deltas qualify removals only from complete comparable evidence. Lost pushes remain visible as evicted evidence even when an older pull remains cached; uncertain removals stay conservative. Fresh recovery can restore ordinary comparisons.
 - `get_workspace_diagnostics` pulls fresh workspace diagnostics from one
   configured server. It returns bounded results for authorized files and
@@ -60,7 +64,7 @@ This fork is version `0.10.0+insomnes.1`. It merges the complete upstream
 - Shared HTTP workspaces, workspace isolation, Watchman, call graphs, bounded
   navigation and edit previews, private local feedback, and both tool profiles
   are retained. See [Tool catalog](book/src/tools/overview.md#tool-catalog) for
-  mode and profile differences. The unprefixed catalog allows 170000 compact
+  mode and profile differences. The unprefixed catalog allows 172500 compact
   bytes total, 9000 per tool, and 35000 for schema descriptions.
 
 ## Navigation source options

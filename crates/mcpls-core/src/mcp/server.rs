@@ -8,6 +8,7 @@ mod completion;
 mod diagnostics_batch;
 mod diagnostics_delta;
 mod dispatch;
+mod inlay_hints;
 mod symbol_context;
 
 use std::borrow::Cow;
@@ -16,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 
 use completion::{CompletionRefs, ListedCompletion, ResolveCompletionResult, SelectedCompletion};
+use inlay_hints::{InlayHintRefs, ResolveInlayHintResult, SelectedHint};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Json;
@@ -48,9 +50,10 @@ use super::tools::{
     DeclarationParams, DefinitionParams, DiagnosticsParams, DocumentOutlineParams,
     DocumentSymbolsParams, FoldingRangesParams, FormatDocumentParams, FormatRangeParams,
     InlayHintsParams, NavigationParams, PositionParams, PreviewFileMoveParams, RangeParams,
-    ReferencesParams, RenameParams, ResolveCompletionParams, RestartServerParams, ServerLogsParams,
-    ServerMessagesParams, SymbolTargetInput, SymbolTargetParams, ToolSupportParams,
-    TypeHierarchyWalkParams, WorkspaceDiagnosticsParams, WorkspaceSymbolParams,
+    ReferencesParams, RenameParams, ResolveCompletionParams, ResolveInlayHintParams,
+    RestartServerParams, ServerLogsParams, ServerMessagesParams, SymbolTargetInput,
+    SymbolTargetParams, ToolSupportParams, TypeHierarchyWalkParams, WorkspaceDiagnosticsParams,
+    WorkspaceSymbolParams,
 };
 use crate::bridge::resources::{
     DiagnosticsResourceUri, MAX_SUBSCRIPTIONS, ResolvedResource, make_uri, parse_uri,
@@ -62,12 +65,13 @@ use crate::bridge::{
     DocumentDiagnosticsResult, DocumentHighlightsResult, DocumentOpenState, DocumentOutlineResult,
     DocumentSymbolsResult, DocumentVersion, EnrichmentSummary, FileMoveResult, FoldingRangesResult,
     FormatDocumentResult, HierarchyItem, HoverResult, IncomingCallsResult, Indexed,
-    InlayHintsResult, KindFilter, KindFilterField, KindFilterInput, NotificationCache,
-    OutgoingCallsResult, Position, PositionDegradation, PositionEncoding, PositionRange,
-    ReferencesResult, RelatedDiagnostics, RenameResult, RestartServerResult, RouteSignals,
-    SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult, SymbolName,
-    SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolGuidance,
-    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, WorkspaceSymbolServerStatus,
+    InlayHintResolution, InlayHintsResult, KindFilter, KindFilterField, KindFilterInput,
+    NotificationCache, OutgoingCallsResult, Position, PositionDegradation, PositionEncoding,
+    PositionRange, ReferencesResult, RelatedDiagnostics, RenameResult, RestartServerResult,
+    RouteSignals, SelectionRangesResult, ServerLogsResult, ServerMessagesResult,
+    SignatureHelpResult, SymbolName, SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots,
+    WorkspaceSymbolGuidance, WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult,
+    WorkspaceSymbolServerStatus,
 };
 use crate::config::{McpConfig, ProjectConfigStatus, ToolPrefix, ToolProfile};
 use crate::dispatcher::CallTargetWorkspace;
@@ -335,6 +339,7 @@ pub struct McplsServer {
     workspace_sessions: Mutex<std::collections::HashMap<String, Arc<Self>>>,
     hierarchy_contexts: HierarchyContexts,
     completion_refs: Arc<StdMutex<CompletionRefs>>,
+    inlay_hint_refs: Arc<StdMutex<InlayHintRefs>>,
     context: Arc<BridgeContext>,
 
     /// `Arc`-wrapped so building a new session in `for_new_session` is a
@@ -787,6 +792,7 @@ impl McplsServer {
             workspace_sessions: Mutex::new(std::collections::HashMap::new()),
             hierarchy_contexts: Arc::new(Mutex::new(std::collections::HashMap::new())),
             completion_refs: Arc::default(),
+            inlay_hint_refs: Arc::default(),
             context,
             tool_router,
             stop: CancellationToken::new(),
@@ -1035,6 +1041,7 @@ impl McplsServer {
             workspace_sessions: Mutex::new(std::collections::HashMap::new()),
             hierarchy_contexts: self.hierarchy_contexts.clone(),
             completion_refs: Arc::default(),
+            inlay_hint_refs: Arc::default(),
             context,
             tool_router: Arc::clone(&self.tool_router),
             stop: self.stop.clone(),
@@ -2575,20 +2582,82 @@ impl McplsServer {
 
     /// Get inlay hints for a range.
     #[tool(
-        description = concat!("Inlay hints in range. Positions are 1-based. Kind 1 is a type and kind 2 is a parameter. Capped at a fixed maximum; `truncated: true` on the result means more hints exist than are returned. The end line must exist in the file; a line past the end is rejected as invalid params. ", indexing_note!(), " ", positions_note_request!()),
+        description = concat!("Inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. ", indexing_note!(), " ", positions_note_request!()),
         title = "Inlay Hints"
     )]
     async fn get_inlay_hints(
         &self,
-        Parameters(InlayHintsParams { file_path, range }): Parameters<InlayHintsParams>,
+        Parameters(InlayHintsParams {
+            file_path,
+            range,
+            include_targets,
+        }): Parameters<InlayHintsParams>,
     ) -> Result<Json<Indexed<InlayHintsResult>>, McpError> {
         let file_path = parse_client_path(file_path)?;
-        self.structured_result(
-            self.context
-                .translator
-                .handle_inlay_hints(file_path, parse_range(&range)?)
-                .await,
-        )
+        let range = parse_range(&range)?;
+        let translator = &self.context.translator;
+        if !include_targets {
+            return self.structured_result(translator.handle_inlay_hints(file_path, range).await);
+        }
+        let (mut result, selections) = translator
+            .list_inlay_hints(file_path, range, true)
+            .await
+            .map_err(|error| self.render_error(error))?;
+        if let Some(selections) = selections {
+            let origin = Arc::new(selections.origin);
+            let mut refs = lock_std(&self.inlay_hint_refs);
+            for (index, item) in selections.items {
+                if let Some(hint) = result.result.hints.get_mut(index) {
+                    let reference = crate::dispatcher::opaque();
+                    refs.retain(
+                        reference.clone(),
+                        SelectedHint {
+                            item,
+                            origin: Arc::clone(&origin),
+                        },
+                    );
+                    hint.hint_ref = Some(reference);
+                }
+            }
+            drop(refs);
+        }
+        self.structured_result(Ok(result))
+    }
+
+    /// Resolve a selected inlay hint's deferred label parts.
+    #[tool(
+        description = "Resolve one inlay hint using the original absolute file_path and exact hint_ref in the same session. Returns resolved with a hint or unsupported with hint:null. List again if stale. Follow a part location with get_symbol_context and sections:[source].",
+        title = "Resolve Inlay Hint"
+    )]
+    async fn resolve_inlay_hint(
+        &self,
+        Parameters(ResolveInlayHintParams {
+            file_path,
+            hint_ref,
+        }): Parameters<ResolveInlayHintParams>,
+    ) -> Result<Json<ResolveInlayHintResult>, McpError> {
+        let path = parse_client_path(file_path)?;
+        let translator = &self.context.translator;
+        let path = translator
+            .validate_path(&path)
+            .await
+            .map_err(|error| self.render_error(error))?;
+        let selected = lock_std(&self.inlay_hint_refs)
+            .get(&hint_ref)
+            .filter(|selected| selected.origin.path == path.as_path())
+            .ok_or_else(inlay_hints::stale_reference)?;
+        match translator
+            .handle_resolve_inlay_hint(&path, &selected.origin, &selected.item)
+            .await
+            .map_err(|error| self.render_error(error))?
+        {
+            InlayHintResolution::Stale => Err(inlay_hints::stale_reference()),
+            InlayHintResolution::Unsupported => Ok(Json(ResolveInlayHintResult::new(None))),
+            InlayHintResolution::Resolved(mut hint) => {
+                hint.redact_server_text(&translator.server_text_redactions());
+                Ok(Json(ResolveInlayHintResult::new(Some(hint))))
+            }
+        }
     }
 }
 
@@ -4472,6 +4541,7 @@ mod tests {
                     .map(|_| ()),
                 server
                     .get_inlay_hints(Parameters(InlayHintsParams {
+                        include_targets: false,
                         file_path: PathBuf::from("/ws/a.rs"),
                         range: range((line, character), (line, character)),
                     }))
@@ -4486,6 +4556,7 @@ mod tests {
 
         let reversed = server
             .get_inlay_hints(Parameters(InlayHintsParams {
+                include_targets: false,
                 file_path: PathBuf::from("/ws/a.rs"),
                 range: range((3, 1), (2, 1)),
             }))
@@ -6747,6 +6818,7 @@ sleep 0.3
     async fn test_get_inlay_hints_tool_with_params() {
         let (server, _temp_dir, test_file) = create_test_server_with_real_file();
         let params = Parameters(InlayHintsParams {
+            include_targets: false,
             file_path: PathBuf::from(test_file.to_str().unwrap()),
             range: RangeParams {
                 start_line: 1,
@@ -6867,6 +6939,7 @@ sleep 0.3
             ("go_to_implementation", true, false, true),
             ("go_to_type_definition", true, false, true),
             ("get_inlay_hints", true, false, true),
+            ("resolve_inlay_hint", true, false, true),
             ("get_tool_support", true, false, true),
             ("go_to_declaration", true, false, true),
             ("restart_server", false, true, false),
@@ -8359,9 +8432,9 @@ sleep 0.3
                 assert_eq!(
                     tools.len(),
                     if profile == ToolProfile::Agent {
-                        37
+                        38
                     } else {
-                        40
+                        41
                     }
                 );
                 let supported = tools_call_over_the_wire(
@@ -8437,7 +8510,7 @@ sleep 0.3
             )
             .await;
             let tools = listed["result"]["tools"].as_array().unwrap();
-            assert_eq!(tools.len(), 37);
+            assert_eq!(tools.len(), 38);
             assert!(
                 !tools
                     .iter()
@@ -8451,7 +8524,7 @@ sleep 0.3
             let tools = supported["result"]["structuredContent"]["tools"]
                 .as_array()
                 .unwrap();
-            assert_eq!(tools.len(), 37);
+            assert_eq!(tools.len(), 38);
             assert!(
                 !tools
                     .iter()
@@ -8758,6 +8831,165 @@ sleep 0.3
         assert_eq!(seen[1]["params"], duplicate);
         assert_eq!(seen[2]["params"], original);
         responder.abort();
+        serving.abort();
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one MCP session exercises listing, exact selected resolution, and staleness"
+    )]
+    async fn test_selected_inlay_hint_preserves_parts_and_the_original_provider_item() {
+        use rmcp::ServiceExt as _;
+
+        use crate::test_lsp::{read_framed_message, write_response};
+
+        let mut fixture = support_fixture(
+            vec![(
+                "rust",
+                "rust",
+                lsp_types::ServerCapabilities {
+                    inlay_hint_provider: Some(
+                        lsp_types::InlayHintOptions {
+                            resolve_provider: Some(true),
+                            ..Default::default()
+                        }
+                        .into(),
+                    ),
+                    ..Default::default()
+                },
+            )],
+            McpConfig::default(),
+        );
+        let target = fixture.dir.path().join("model.rs");
+        std::fs::write(&target, "/*😀*/ struct Ticket;\n").unwrap();
+        let target_uri = crate::bridge::path_to_uri(&target).unwrap();
+        let location = serde_json::json!({
+            "uri": target_uri,
+            "range": {
+                "start": {"line":0,"character":14},
+                "end": {"line":0,"character":20}
+            }
+        });
+        let first = serde_json::json!({
+            "position":{"line":0,"character":2},
+            "label":[{"value":": "}, {"value":"Ticket", "location":{"uri":target_uri,"range":{}}}],
+            "kind":1,
+            "data":"first"
+        });
+        let second = serde_json::json!({
+            "position":{"line":0,"character":3},
+            "label":[{"value":": "}, {"value":"Ticket"}],
+            "kind":1,
+            "data":{"id":"second"},
+            "tooltip":null,
+            "providerExtension":[true,null]
+        });
+        let mut resolved = second.clone();
+        resolved["label"][1]["location"] = location;
+        resolved["label"][1]["command"] =
+            serde_json::json!({"title":"test command","command":"test.execute"});
+        let listed = serde_json::json!([first, second]);
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let requests = Arc::clone(&seen);
+        let mut fake = fixture.fake_servers.pop().unwrap();
+        let provider = tokio::spawn(async move {
+            let mut wire = tokio::io::BufReader::new(&mut fake.write_stdout);
+            loop {
+                let request = read_framed_message(&mut wire).await;
+                if request.get("id").is_none() {
+                    continue;
+                }
+                requests.lock().await.push(request.clone());
+                let response = match request["method"].as_str().unwrap() {
+                    "textDocument/inlayHint" => listed.clone(),
+                    "inlayHint/resolve" => resolved.clone(),
+                    method => panic!("unexpected LSP request: {method}"),
+                };
+                write_response(&mut fake.read_half_stdin, &request["id"], response).await;
+            }
+        });
+
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let session = fixture.server.for_new_session();
+        let serving = tokio::spawn(async move {
+            session
+                .serve(tokio::io::split(server_io))
+                .await
+                .unwrap()
+                .waiting()
+                .await
+                .unwrap();
+        });
+        let client = ().serve(tokio::io::split(client_io)).await.unwrap();
+        let call = |name: &'static str, args: serde_json::Value| {
+            client.call_tool(
+                CallToolRequestParams::new(name).with_arguments(args.as_object().unwrap().clone()),
+            )
+        };
+        let mut args = serde_json::json!({
+            "file_path":fixture.file,
+            "start_line":1,"start_character":1,"end_line":1,"end_character":13
+        });
+        let compact = call("get_inlay_hints", args.clone())
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        for hint in compact["hints"].as_array().unwrap() {
+            assert_eq!(hint["label"], ": Ticket");
+            assert!(hint.get("label_parts").is_none() && hint.get("hint_ref").is_none());
+        }
+
+        args["include_targets"] = serde_json::json!(true);
+        let listed = call("get_inlay_hints", args)
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            listed["hints"][0]["label_parts"],
+            serde_json::json!([{"value":": "},{"value":"Ticket"}])
+        );
+        let one = listed["hints"][0]["hint_ref"].as_str().unwrap();
+        let two = listed["hints"][1]["hint_ref"].as_str().unwrap();
+        assert!(!one.is_empty() && !two.is_empty() && one != two);
+        assert_eq!(seen.lock().await.len(), 2);
+
+        let args = serde_json::json!({"file_path":fixture.file,"hint_ref":two});
+        let reply = call("resolve_inlay_hint", args.clone())
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "status":"resolved",
+                "hint":{
+                    "position":{"line":1,"character":4},
+                    "label":": Ticket",
+                    "kind":1,
+                    "label_parts":[
+                        {"value":": "},
+                        {"value":"Ticket","location":{"file_path":target,"line":1,"character":15}}
+                    ]
+                }
+            }),
+        );
+
+        std::fs::write(&fixture.file, "fn replaced() {}\n").unwrap();
+        let error = call("resolve_inlay_hint", args).await.unwrap_err();
+        assert!(
+            error.to_string().contains("call get_inlay_hints again"),
+            "{error}"
+        );
+        let requests = seen.lock().await;
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2]["method"], "inlayHint/resolve");
+        assert_eq!(requests[2]["params"], second);
+
+        provider.abort();
         serving.abort();
     }
 
@@ -10655,8 +10887,16 @@ sleep 0.3
                 .map(|_| ()),
             McpTool::GetInlayHints => server
                 .get_inlay_hints(Parameters(InlayHintsParams {
+                    include_targets: false,
                     file_path: PathBuf::from(file_path.clone()),
                     range: range(),
+                }))
+                .await
+                .map(|_| ()),
+            McpTool::ResolveInlayHint => server
+                .resolve_inlay_hint(Parameters(ResolveInlayHintParams {
+                    file_path: file.to_path_buf(),
+                    hint_ref: "unavailable".to_owned(),
                 }))
                 .await
                 .map(|_| ()),
@@ -10815,7 +11055,7 @@ sleep 0.3
         let report = report_json(&fixture.server, None).await;
 
         assert_eq!(report["languages"], serde_json::json!(["python", "rust"]));
-        assert_eq!(report["tools"].as_array().unwrap().len(), 37);
+        assert_eq!(report["tools"].as_array().unwrap().len(), 38);
 
         let hover = tool_entry(&report, "get_hover");
         assert_eq!(hover["coverage"], "some");

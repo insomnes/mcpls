@@ -1121,6 +1121,7 @@ impl LspServer {
                     ),
                     ..Default::default()
                 }),
+                inlay_hint: Some(Self::inlay_hint_capabilities()),
                 folding_range: Some(Self::folding_range_capabilities()),
                 // typescript-language-server publishes nothing unless this object is present.
                 publish_diagnostics: Some(lsp_types::PublishDiagnosticsClientCapabilities {
@@ -1164,6 +1165,15 @@ impl LspServer {
             // Required for rust-analyzer to ever emit experimental/serverStatus; other servers ignore this unrecognized key.
             experimental: Some(serde_json::json!({ "serverStatusNotification": true })),
             ..Default::default()
+        }
+    }
+
+    fn inlay_hint_capabilities() -> lsp_types::InlayHintClientCapabilities {
+        lsp_types::InlayHintClientCapabilities {
+            dynamic_registration: Some(false),
+            resolve_support: Some(lsp_types::ClientInlayHintResolveOptions {
+                properties: vec!["label.location".to_owned()],
+            }),
         }
     }
 

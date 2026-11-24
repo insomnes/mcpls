@@ -187,6 +187,15 @@ Priorities: `must` / `should` / `may`. Byte counts are UTF-8 bytes of the compac
 | FR-017 | WHEN `tool_surface.json` is regenerated for this change THE system SHALL keep the existing golden test (`test_tool_surface_matches_golden_snapshot`) as the guard against unintended further drift | must |
 | FR-018 | THE system SHOULD provide a repeatable way to print per-tool and total byte counts (for example the existing `dump_tool_surface` style `#[ignore]` test or a bench helper) so the baseline and budget can be re-measured without ad hoc scripts | should |
 
+### Fork limits
+
+The fork's compact unprefixed catalog budget is 172,500 B in standalone and
+dispatcher mode. The per-tool limit is 9,000 B, and the schema description
+limit is 35,000 B. The inlay hint navigation schemas add 2,363 B to each full
+catalog. The full standalone catalog grows from 169,248 B to 171,611 B, and
+the full dispatcher catalog grows from 169,855 B to 172,218 B. The dispatcher
+catalog sets the total limit, rounded up to the next 500 B.
+
 ## 4. Non-Functional Requirements
 
 | ID | Category | Requirement |

@@ -169,7 +169,7 @@ fn test_e2e_get_tool_support_reports_every_tool() -> Result<()> {
     let tools = report["tools"]
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("tools should be an array: {report}"))?;
-    assert_eq!(tools.len(), 37, "{report}");
+    assert_eq!(tools.len(), 38, "{report}");
     assert!(
         tools.iter().any(|tool| tool["name"] == "get_call_graph"),
         "{report}"
@@ -187,7 +187,7 @@ fn test_e2e_get_tool_support_reports_every_tool() -> Result<()> {
 #[test]
 #[ignore = "Requires mcpls binary built"]
 fn test_e2e_tool_profiles() -> Result<()> {
-    for (profile, count) in [("", 37), ("agent", 37), ("full", 40)] {
+    for (profile, count) in [("", 38), ("agent", 38), ("full", 41)] {
         let temp = TempDir::new()?;
         let config = temp.path().join("profile.toml");
         let mcp = if profile.is_empty() {
@@ -224,6 +224,7 @@ fn test_e2e_tool_profiles() -> Result<()> {
         assert_eq!(listed_names, support_names);
         assert!(listed_names.contains(name("get_call_graph").as_str()));
         assert!(listed_names.contains(name("resolve_completion").as_str()));
+        assert!(listed_names.contains(name("resolve_inlay_hint").as_str()));
         for excluded in [
             "get_folding_ranges",
             "get_selection_ranges",
@@ -262,7 +263,7 @@ fn test_e2e_list_tools() -> Result<()> {
         .as_array()
         .unwrap_or_else(|| panic!("tools should be an array"));
 
-    assert_eq!(tools.len(), 37, "Should have exactly 37 default tools");
+    assert_eq!(tools.len(), 38, "Should have exactly 38 default tools");
 
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
 
@@ -296,6 +297,7 @@ fn test_e2e_list_tools() -> Result<()> {
         "go_to_implementation",
         "go_to_type_definition",
         "get_inlay_hints",
+        "resolve_inlay_hint",
         "get_tool_support",
         "go_to_declaration",
         "restart_server",

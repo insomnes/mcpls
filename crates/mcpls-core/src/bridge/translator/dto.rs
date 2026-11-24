@@ -1829,6 +1829,7 @@ pub struct ReferencesResult {
 
 /// A single inlay hint entry.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
 pub struct InlayHintEntry {
     /// Position of the hint (1-based MCP).
     pub position: Position2D,
@@ -1847,6 +1848,40 @@ pub struct InlayHintEntry {
     /// Tooltip text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tooltip: Option<String>,
+    /// Ordered label components and their optional reusable locations.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<InlayHintLabelPart>")]
+    pub label_parts: Option<Vec<InlayHintLabelPart>>,
+    /// Opaque selection reference for this hint in the same MCP session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub hint_ref: Option<String>,
+}
+
+/// One component of a provider's inlay hint label.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct InlayHintLabelPart {
+    /// Display text for this part.
+    pub value: String,
+    /// Target location when it has an exact position inside the workspace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "InlayHintLocation")]
+    pub location: Option<InlayHintLocation>,
+}
+
+/// An existing workspace file and a 1-based UTF-16 source position.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub struct InlayHintLocation {
+    /// Canonical absolute path of the target.
+    pub file_path: String,
+    /// 1-based target line.
+    #[schemars(range(min = 1, max = MAX_POSITION_VALUE))]
+    pub line: u32,
+    /// 1-based UTF-16 target column.
+    #[schemars(range(min = 1, max = MAX_POSITION_VALUE))]
+    pub character: u32,
 }
 
 /// Result of an inlay hints request.
@@ -2754,10 +2789,33 @@ impl ServerText for InlayHintEntry {
             padding_left: _,
             padding_right: _,
             tooltip,
+            label_parts,
+            hint_ref: _,
         } = self;
         redactions.redact_in_place(label);
         if let Some(tooltip) = tooltip {
             redactions.redact_in_place(tooltip);
+        }
+        if let Some(parts) = label_parts {
+            let mut combined: String = parts.iter().map(|part| part.value.as_str()).collect();
+            redactions.redact_in_place(&mut combined);
+            for part in parts.iter_mut() {
+                redactions.redact_in_place(&mut part.value);
+                if let Some(location) = &part.location {
+                    redactions.note_payload(&location.file_path);
+                }
+            }
+            // If a configured secret straddles a component boundary, the
+            // individually redacted values could still reveal it together.
+            if !parts
+                .iter()
+                .flat_map(|part| part.value.bytes())
+                .eq(combined.bytes())
+            {
+                for part in parts {
+                    "[redacted]".clone_into(&mut part.value);
+                }
+            }
         }
     }
 }
@@ -3140,6 +3198,8 @@ mod tests {
             padding_left: None,
             padding_right: None,
             tooltip: Some(format!("tip {SECRET}")),
+            label_parts: None,
+            hint_ref: None,
         };
 
         hint.redact_server_text(&set);

@@ -92,6 +92,7 @@ pub(super) enum McpTool {
     GoToImplementation,
     GoToTypeDefinition,
     GetInlayHints,
+    ResolveInlayHint,
     GetToolSupport,
     GoToDeclaration,
     RestartServer,
@@ -103,7 +104,7 @@ pub(super) enum McpTool {
 
 impl McpTool {
     /// Every tool, in registration order.
-    pub(super) const ALL: [Self; 40] = [
+    pub(super) const ALL: [Self; 41] = [
         Self::GetSymbolContext,
         Self::GetHover,
         Self::GetDefinition,
@@ -137,6 +138,7 @@ impl McpTool {
         Self::GoToImplementation,
         Self::GoToTypeDefinition,
         Self::GetInlayHints,
+        Self::ResolveInlayHint,
         Self::GetToolSupport,
         Self::GoToDeclaration,
         Self::RestartServer,
@@ -231,6 +233,7 @@ impl McpTool {
                 ("go_to_type_definition", Document(ToolKind::TypeDefinition))
             }
             Self::GetInlayHints => ("get_inlay_hints", Document(ToolKind::InlayHints)),
+            Self::ResolveInlayHint => ("resolve_inlay_hint", Document(ToolKind::InlayHints)),
             Self::GetToolSupport => ("get_tool_support", Local),
             Self::GoToDeclaration => ("go_to_declaration", Document(ToolKind::Declaration)),
             Self::RestartServer => ("restart_server", Local),
@@ -252,7 +255,7 @@ impl McpTool {
     pub(super) const fn capability(self) -> Option<Capability> {
         // A continuation checks its retained provider, and reports an
         // unsupported resolve as a result.
-        if matches!(self, Self::ResolveCompletion) {
+        if matches!(self, Self::ResolveCompletion | Self::ResolveInlayHint) {
             return None;
         }
         match self.spec().backend {

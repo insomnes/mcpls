@@ -398,17 +398,51 @@ document produces a stale-reference error. To retry, list again with
 
 ## get_inlay_hints
 
-Returns the inferred type and parameter-name annotations an editor would draw inline, for a range.
+Returns inferred types and parameter names for a file range. The compact result
+contains each hint's display label and its position in the queried file.
 
 ```json
 {
   "file_path": "/work/app/src/billing.rs",
   "start_line": 40, "start_character": 1,
-  "end_line": 60, "end_character": 1
+  "end_line": 60, "end_character": 1,
+  "include_targets": true
 }
 ```
 
-Use it to see inferred types of `let` bindings without hovering over each one.
+Set `include_targets: true` to inspect ordered `label_parts` and receive an opaque
+`hint_ref` for each selectable hint. The option defaults to false. Listing sends
+zero resolve requests. A linked part can contain an inline `location` even if its
+provider lacks resolve support. String labels have one unlinked part.
+
+A part's `location` gives the canonical absolute `file_path` and 1-based UTF-16
+`line` and `character` of the target start. Copy all three fields unchanged to
+`get_symbol_context` and add `"sections": ["source"]`. Locations require an
+existing regular file inside the selected workspace and an exact position. They
+describe source observed during conversion and can become stale after edits.
+A large item, degraded request position, or exhausted budget can leave a hint
+without navigation fields.
+
+## resolve_inlay_hint
+
+Some providers defer label locations. Copy one listed hint's `hint_ref` and pass
+the original absolute `file_path` in the same stdio or initialized HTTP session.
+Both tool profiles expose list and resolve.
+
+```json
+{ "file_path": "/work/app/src/billing.rs", "hint_ref": "<copy from get_inlay_hints>" }
+```
+
+A valid selection sends one request to the original provider if it advertises
+resolve support. `resolved` returns the hint's display fields and its resolved
+`label_parts`. Parts can still lack locations. `unsupported` returns
+`"hint": null` and sends zero resolve requests. A provider failure returns an MCP
+error. The tools return display text and navigation information. They apply
+zero edits and execute zero commands.
+
+References have bounded lifetimes. List again with `include_targets: true` if
+a reference becomes invalid after a provider restart, a detected edit to the
+queried file, a session change, or eviction from memory.
 
 ## What's Next
 

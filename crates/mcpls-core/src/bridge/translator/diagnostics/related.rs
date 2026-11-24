@@ -1,12 +1,11 @@
 //! Bounded navigation details from the retained provider diagnostics.
 
-use lsp_types::{Diagnostic, Position as LspPosition};
+use lsp_types::Diagnostic;
 use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::Translator;
-use crate::bridge::encoding::ServerColumn;
-use crate::bridge::{MAX_POSITION_VALUE, Position, PositionEncoding, Utf16Column, WorkspacePath};
+use crate::bridge::{MAX_POSITION_VALUE, PositionEncoding};
 use crate::util::json_len;
 
 const MAX_ENTRIES_PER_DOCUMENT: usize = 128;
@@ -97,14 +96,14 @@ impl Translator {
                 if entry.message.len() > budget {
                     continue;
                 }
-                let Some(path) = self.workspace_diagnostic_path(&entry.location.uri).await else {
+                let Some(path) = self.workspace_location_path(&entry.location.uri).await else {
                     continue;
                 };
                 let Some(file_path) = path.as_path().to_str() else {
                     continue;
                 };
                 let location = if let Some(encoding) = encoding {
-                    self.related_position(
+                    self.exact_source_position(
                         &path,
                         encoding,
                         entry.location.range.start,
@@ -134,32 +133,5 @@ impl Translator {
             output.push(Some(fitted));
         }
         output
-    }
-
-    async fn related_position(
-        &self,
-        path: &WorkspacePath,
-        encoding: PositionEncoding,
-        start: LspPosition,
-        source_bytes: &mut u64,
-    ) -> Option<Position> {
-        let line = start.line.checked_add(1)?;
-        if *source_bytes == 0 || line > MAX_POSITION_VALUE {
-            return None;
-        }
-        let read = self
-            .document_tracker
-            .read_line_contained(&self.workspace_roots, path, start.line, *source_bytes)
-            .await;
-        *source_bytes = source_bytes.saturating_sub(read.bytes_read);
-        let text = read.text?;
-        let column = ServerColumn::new(start.character, encoding);
-        let byte = column.byte_offset_in(&text).ok()?;
-        // The generic conversion can round up a split UTF-16 surrogate.
-        if ServerColumn::at_byte(&text, byte, encoding).ok()? != column {
-            return None;
-        }
-        let utf16 = Utf16Column::at_byte(&text, byte).ok()?.get();
-        Position::from_client(line, utf16.checked_add(1)?).ok()
     }
 }

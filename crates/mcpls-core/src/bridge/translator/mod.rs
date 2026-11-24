@@ -30,7 +30,7 @@ use crate::util::lock_std;
 
 mod addressing;
 mod assist;
-pub use assist::{CompletionOrigin, CompletionResolution};
+pub use assist::{CompletionOrigin, CompletionResolution, SelectionOrigin};
 mod availability;
 pub mod call_graph;
 mod call_hierarchy;
@@ -52,6 +52,8 @@ mod encoding_ctx;
 mod folding_range;
 mod hierarchy;
 mod highlights;
+mod inlay_hints;
+pub use inlay_hints::{InlayHintResolution, MAX_RETAINED_INLAY_HINTS};
 mod kind_filter;
 mod navigation;
 pub use navigation::MAX_NORMALIZED_LOCATIONS;

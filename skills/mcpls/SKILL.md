@@ -134,6 +134,18 @@ Completion labels, details, and documentation are clipped at 512, 2048, and 4096
 
 The compact structured JSON is at most 65536 bytes, including escaping and metadata; the legacy text encodes the same result. The longest fitting ranked prefix is returned. `omitted_count` counts excluded candidates. `truncated` means candidates were omitted or retained fields clipped; disabled documentation alone does not set it. `provider_is_incomplete` is the provider's explicit boolean, or null for bare arrays/null responses. Empty responses preserve this distinction. Provider incompleteness and local truncation are independent; false does not prove complete API coverage. Existing `positions_degraded` behavior is unchanged. Output bounds do not bound the original LSP response, provider work, process memory, or whole MCP envelope. The existing completion timeout remains 10 seconds.
 
+Set `include_targets: true` on `get_inlay_hints` to inspect the provider's
+ordered `label_parts`. If the selected part has a `location`, pass its
+`file_path`, `line`, and `character` unchanged to `get_symbol_context` with
+`sections: ["source"]`. Coordinates are 1-based UTF-16. The hint's own position
+identifies where an editor displays it.
+
+If a provider defers a location, pass the selected `hint_ref` and the original
+absolute `file_path` to `resolve_inlay_hint` in the same session. Look for the
+part's `location` in a `resolved` reply. An `unsupported` reply has a null hint.
+On a stale-reference error, list again. Large results and degraded request
+positions can omit navigation fields.
+
 ## Local feedback
 
 Use `feedback_add` for concrete mcpls failures, missing capabilities, or useful

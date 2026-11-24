@@ -861,7 +861,7 @@ impl LspClient {
     }
 
     /// Whether `response` permits a retry. A cancellation stops a file-move
-    /// preview or selected completion resolve. A modified document permits retry only for methods in
+    /// preview or selected completion or inlay-hint resolve. A modified document permits retry only for methods in
     /// [`CONTENT_MODIFIED_RETRY_METHODS`]. A server can disable either retry.
     fn retries(response: &JsonRpcError, method: &str) -> bool {
         let method = LspRequestMethod::from(method);
@@ -870,6 +870,7 @@ impl LspClient {
                 method,
                 LspRequestMethod::WorkspaceWillRenameFiles
                     | LspRequestMethod::CompletionItemResolve
+                    | LspRequestMethod::InlayHintResolve
             ),
             LspErrorCodes::ContentModified => CONTENT_MODIFIED_RETRY_METHODS.contains(&method),
             _ => false,
