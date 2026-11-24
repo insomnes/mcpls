@@ -291,7 +291,7 @@ Values are never printed in logs or debug output.
 project_markers = ["Cargo.toml", "rust-toolchain.toml"]
 ```
 
-The server starts if any marker exists in the workspace tree, searched to `heuristics_max_depth` and skipping directories such as `node_modules`, `target` and `.git`. An empty list, or no table, means the server always starts.
+The server is applicable when any marker matches. For each workspace root, mcpls checks for markers at the root first. It then searches recursively up to `heuristics_max_depth`, respecting `.gitignore` and the repository's local `.git/info/exclude` rules. Linked worktrees use the shared `info/exclude` file. The recursive search also skips directories such as `node_modules`, `target`, and `.git`. An empty list or no table makes the server applicable to every workspace.
 
 ### `name`
 

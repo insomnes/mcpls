@@ -630,6 +630,77 @@ mod plan_tests {
         );
     }
 
+    fn git_fixture_command(root: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn check_plan_respects_git_info_exclude(linked: bool) {
+        let temp = tempfile::TempDir::new().unwrap();
+        let main = temp.path().join("main");
+        std::fs::create_dir(&main).unwrap();
+        git_fixture_command(&main, &["init", "--template="]);
+        git_fixture_command(
+            &main,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--allow-empty",
+                "--no-gpg-sign",
+                "-m",
+                "fixture",
+            ],
+        );
+        let info = main.join(".git/info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(info.join("exclude"), "/local-artifacts/\n").unwrap();
+
+        let root = if linked {
+            git_fixture_command(&main, &["worktree", "add", "--detach", "../linked"]);
+            temp.path().join("linked")
+        } else {
+            main
+        };
+        let ignored = root.join("local-artifacts/fixture");
+        std::fs::create_dir_all(&ignored).unwrap();
+        std::fs::write(ignored.join("go.mod"), "").unwrap();
+        let roots = WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap();
+        let config = config_with(vec![LspServerConfig::gopls()], WorkspaceTrust::Trusted);
+
+        let excluded = plan(&config, &roots);
+        assert!(
+            excluded.admitted.is_empty() && excluded.refused.is_empty(),
+            "an excluded marker must leave gopls out of the startup plan"
+        );
+
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/go.mod"), "").unwrap();
+        let applicable = plan(&config, &roots);
+        assert_eq!(admitted_ids(&applicable), [ServerId::from_static("go")]);
+        assert!(applicable.refused.is_empty());
+    }
+
+    #[test]
+    fn plan_respects_git_info_exclude_in_checkout() {
+        check_plan_respects_git_info_exclude(false);
+    }
+
+    #[test]
+    fn plan_respects_git_info_exclude_in_linked_worktree() {
+        check_plan_respects_git_info_exclude(true);
+    }
+
     fn mutually_exclusive_config() -> ServerConfig {
         ServerConfig::load_from(std::path::Path::new(concat!(
             env!("CARGO_MANIFEST_DIR"),

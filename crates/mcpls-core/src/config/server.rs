@@ -57,9 +57,10 @@ const EXCLUDED_DIRECTORIES: &[&str] = &[
 pub struct ServerHeuristics {
     /// Files or directories that indicate this server is applicable.
     ///
-    /// The server will spawn if ANY of these markers exist anywhere in the workspace tree
-    /// (searched recursively up to `heuristics_max_depth`). Well-known directories like
-    /// `node_modules`, `target`, `.git` are excluded from the search.
+    /// A match makes the server applicable. The search checks each workspace root
+    /// directly, then searches recursively up to `heuristics_max_depth`. The recursive
+    /// search respects Git ignore rules and skips directories such as `node_modules`,
+    /// `target`, and `.git`.
     ///
     /// If empty, the server will always attempt to spawn.
     #[serde(default)]
@@ -85,16 +86,15 @@ fn walk_names(
     mut visit: impl FnMut(&str) -> ControlFlow<()>,
 ) -> ControlFlow<()> {
     let mut builder = WalkBuilder::new(workspace_root);
-    // `standard_filters(false)` (bulk setter, last-write-wins) must run first or it
-    // undoes the overrides below; `.git_ignore(true)` itself is then a no-op outside
-    // an actual git repo (`require_git` defaults true).
+    // The bulk setter `standard_filters(false)` must run before the overrides.
+    // Git ignore rules apply only in a Git repository (`require_git` defaults to true).
     builder
         .standard_filters(false)
         .max_depth(Some(max_depth.get()))
         .hidden(false)
         .git_ignore(true)
         .git_global(false)
-        .git_exclude(false)
+        .git_exclude(true)
         .follow_links(false)
         .filter_entry(|entry| {
             // Skip excluded directories entirely (prevents descending into them)
