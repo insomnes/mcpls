@@ -406,6 +406,22 @@ impl Translator {
         })
     }
 
+    /// Leave the preferred route pending if a peer can already answer.
+    pub(crate) fn workspace_symbols_can_skip_demand(&self, preferred: &ServerId) -> bool {
+        let mut servers = lock_std(&self.servers);
+        servers.is_expected(preferred)
+            && self
+                .configured_router
+                .workspace_candidates(ToolKind::WorkspaceSymbols)
+                .into_iter()
+                .any(|id| {
+                    servers.server_mut(id).is_some_and(|server| {
+                        Capability::WorkspaceSymbols.is_supported(server.capabilities())
+                            && !server.is_dead().unwrap_or(true)
+                    })
+                })
+    }
+
     /// The servers a workspace symbol search fans out over, or `None` when
     /// fewer than two are eligible. One `servers` guard serves every closure.
     fn fan_out_members(&self) -> Option<FanOutMembers> {

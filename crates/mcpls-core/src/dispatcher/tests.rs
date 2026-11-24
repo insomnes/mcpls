@@ -97,6 +97,19 @@ impl Fixture {
         };
         std::fs::write(&self.profile, profile).unwrap();
     }
+    fn configure_workspace_symbols(&self) {
+        let python = std::fs::read_to_string(&self.profile).unwrap();
+        let python = python.replace("]\nfile_patterns=", ",'file.py']\nfile_patterns=");
+        let typescript = python
+            .replace("language_id='python'", "language_id='typescript'")
+            .replace("file.py", "file.ts")
+            .replace(
+                "['*.py']",
+                "['*.ts']\nhandles=['hover','workspace_symbols']",
+            );
+        std::fs::write(&self.profile, format!("{typescript}{python}")).unwrap();
+        std::fs::write(self.main.join("file.ts"), "const value = 1;\n").unwrap();
+    }
     async fn wait_event(&self, event: &str, count: usize) {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
@@ -1086,6 +1099,128 @@ async fn dispatcher_catalog_budget_and_static_null_support() {
         client.cancel().await.unwrap();
         task.await.unwrap();
     }
+}
+
+/// A ready peer keeps answering while an idle provider awaits a file request.
+#[tokio::test]
+async fn workspace_symbol_search_distinguishes_idle_and_initializing_peers() {
+    let mut fixture = Fixture::new(4);
+    fixture.config.mcp.tool_prefix = Some("test".parse().unwrap());
+    fixture.configure_workspace_symbols();
+    let ts_file = fixture.main.join("file.ts");
+    let gate = fixture.main.join(".hold-start-file.ts");
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let (second, second_task) = connect(fixture.server(dispatcher.clone())).await;
+    let status = || {
+        call(
+            &client,
+            "test_get_workspace_status",
+            json!({"workspace_path":fixture.main}),
+        )
+    };
+    let search = || {
+        call(
+            &client,
+            "test_workspace_symbol_search",
+            json!({"query":"file", "workspace_path":fixture.main}),
+        )
+    };
+    let assert_ts_state = |status: &Value, state: &str| {
+        let servers = &status["workspaces"][0]["servers"];
+        assert_eq!(servers[0]["server"], "typescript", "{status}");
+        assert_eq!(servers[0]["state"], state, "{status}");
+        assert_eq!(servers[1]["state"], "ready", "{status}");
+    };
+    let assert_partial = |result: &Value, outcome: &str| {
+        let symbols = result["symbols"].as_array().unwrap();
+        assert_eq!(symbols.len(), 1, "{result}");
+        assert_eq!(symbols[0]["server"], "python", "{result}");
+        assert_eq!(symbols[0]["name"], "file.py", "{result}");
+        assert_eq!(result["servers"][0]["server"], "typescript", "{result}");
+        assert_eq!(result["servers"][0]["outcome"], outcome, "{result}");
+        assert_eq!(result["servers"][1]["outcome"], "answered", "{result}");
+    };
+
+    call(&client, "test_get_hover", hover(&fixture.main))
+        .await
+        .unwrap();
+    assert_ts_state(&status().await.unwrap(), "not_started");
+    for _ in 0..2 {
+        let result = search().await.unwrap();
+        assert_partial(&result, "not_started");
+        let guidance = &result["servers"][0]["guidance"];
+        assert_eq!(guidance["reason"], "not_started", "{result}");
+        let action = guidance["next_action"].as_str().unwrap();
+        assert!(action.contains("file-scoped") && action.contains("absolute path"));
+        assert_ts_state(&status().await.unwrap(), "not_started");
+    }
+
+    std::fs::write(&gate, "").unwrap();
+    let demand = tokio::spawn(async move {
+        let result = call(
+            &second,
+            "test_get_hover",
+            json!({"file_path":ts_file,"line":1,"character":7}),
+        )
+        .await;
+        (second, result)
+    });
+    fixture.wait_event("initialize", 2).await;
+    assert_ts_state(&status().await.unwrap(), "starting");
+    let result = search().await.unwrap();
+    assert_partial(&result, "initializing");
+    let guidance = &result["servers"][0]["guidance"];
+    assert_eq!(guidance["reason"], "initializing", "{result}");
+    assert!(guidance["next_action"].as_str().unwrap().contains("Retry"));
+    std::fs::remove_file(gate).unwrap();
+    let (second, response) = demand.await.unwrap();
+    response.unwrap();
+    assert_ts_state(&status().await.unwrap(), "ready");
+
+    let result = search().await.unwrap();
+    let symbols = result["symbols"].as_array().unwrap();
+    assert_eq!(symbols.len(), 2, "{result}");
+    assert_eq!(symbols[0]["server"], "typescript", "{result}");
+    assert_eq!(symbols[0]["name"], "file.ts", "{result}");
+    assert_eq!(symbols[1]["server"], "python", "{result}");
+    assert_eq!(result["servers"][0]["outcome"], "answered", "{result}");
+    assert!(result["servers"][0].get("guidance").is_none(), "{result}");
+    dispatcher.shutdown().await;
+    second.cancel().await.unwrap();
+    client.cancel().await.unwrap();
+    second_task.await.unwrap();
+    task.await.unwrap();
+}
+
+/// A live peer without workspace-symbol capability does not satisfy demand.
+#[tokio::test]
+async fn workspace_symbol_search_starts_preferred_provider_without_capable_peer() {
+    let fixture = Fixture::new(4);
+    fixture.configure_workspace_symbols();
+    std::fs::write(fixture.main.join(".disable-symbols-file.py"), "").unwrap();
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    call(&client, "get_hover", hover(&fixture.main))
+        .await
+        .unwrap();
+    let result = call(
+        &client,
+        "workspace_symbol_search",
+        json!({"query":"file", "workspace_path":fixture.main}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["symbols"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result["symbols"][0]["server"], "typescript", "{result}");
+    assert_eq!(result["servers"][0]["outcome"], "answered", "{result}");
+    assert_eq!(
+        result["servers"][1]["outcome"], "capability_not_advertised",
+        "{result}"
+    );
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
 }
 
 /// Workspace pulls reach only the named provider and return only authorized files.

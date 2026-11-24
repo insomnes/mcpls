@@ -12478,7 +12478,7 @@
   {
     "name": "workspace_symbol_search",
     "title": "Workspace Symbol Search",
-    "description": "Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. Optional guidance explains empty answers and TypeScript project recovery. Find it on the result, the relevant server row, or in TypeScript error data. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
+    "description": "Find workspace symbols by partial or fuzzy name. Symbols name their server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -12678,6 +12678,25 @@
                   "$ref": "#/$defs/WorkspaceSymbolGuidance"
                 },
                 "outcome": {
+                  "const": "not_started",
+                  "type": "string"
+                },
+                "server": {
+                  "$ref": "#/$defs/ServerId"
+                }
+              },
+              "required": [
+                "outcome",
+                "server"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "guidance": {
+                  "$ref": "#/$defs/WorkspaceSymbolGuidance"
+                },
+                "outcome": {
                   "const": "initializing",
                   "type": "string"
                 },
@@ -12863,20 +12882,14 @@
           "type": "object"
         },
         "WorkspaceSymbolGuidanceReason": {
-          "oneOf": [
-            {
-              "const": "no_candidates",
-              "type": "string"
-            },
-            {
-              "const": "filtered_by_kind",
-              "type": "string"
-            },
-            {
-              "const": "typescript_no_project",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "no_candidates",
+            "filtered_by_kind",
+            "typescript_no_project",
+            "not_started",
+            "initializing"
+          ],
+          "type": "string"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   diagnostics.
 - Explain empty workspace symbol searches and show how to recover when
   TypeScript has no project for a fileless search.
+- Report idle workspace symbol providers as `not_started` and give recovery
+  instructions for idle and initializing providers.
 - Include authorized workspace roots and input indices in mixed-workspace
   diagnostics batch errors so callers can split the batch.
 

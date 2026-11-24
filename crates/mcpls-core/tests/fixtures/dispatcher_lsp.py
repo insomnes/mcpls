@@ -7,6 +7,7 @@ import time
 
 root = Path.cwd()
 events = Path(sys.argv[1])
+symbol_file = Path(sys.argv[2]) if len(sys.argv) > 2 else None
 
 
 def event(kind, **fields):
@@ -61,11 +62,15 @@ while True:
     if method == "initialize":
         event("initialize", params=params)
         wait_for_release(root / ".hold-start")
+        if symbol_file:
+            wait_for_release(root / f".hold-start-{symbol_file.name}")
         if (root / ".fail-start").exists():
             send({"jsonrpc": "2.0", "id": request["id"], "error": {"code": -32603, "message": "authored initialize failure"}})
             continue
         result = {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True,
                                    "workspaceSymbolProvider": True, "callHierarchyProvider": True, "typeHierarchyProvider": True}}
+        if symbol_file and (root / f".disable-symbols-{symbol_file.name}").exists():
+            result["capabilities"].pop("workspaceSymbolProvider")
         if (root / ".publish-aliases").exists():
             result["capabilities"]["textDocumentSync"] = 1
         if (root / ".workspace-diagnostics.json").exists():
@@ -113,7 +118,14 @@ while True:
     elif method in ("typeHierarchy/supertypes", "typeHierarchy/subtypes"):
         result = [params["item"]]
     elif method == "workspace/symbol":
-        result = []
+        result = [] if not symbol_file else [{
+            "name": symbol_file.name,
+            "kind": 12,
+            "location": {
+                "uri": (root / symbol_file).as_uri(),
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+            },
+        }]
     elif method == "workspace/diagnostic":
         result = json.loads((root / ".workspace-diagnostics.json").read_text())
     else:

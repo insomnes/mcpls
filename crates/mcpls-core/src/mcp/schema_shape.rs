@@ -533,6 +533,8 @@ fn repair_finite_client_leaves(value: &mut Value, tool: &str) {
             "/$defs/SymbolFidelity",
             "/$defs/UnavailableReason",
         ]
+    } else if tool == "workspace_symbol_search" {
+        &["/$defs/WorkspaceSymbolGuidanceReason"]
     } else if matches!(tool, "get_incoming_calls" | "get_outgoing_calls") {
         let position = value.pointer("/$defs/Position2D").cloned();
         let source = value.pointer("/$defs/PositionSource").cloned();
@@ -1407,6 +1409,19 @@ mod tests {
             .unwrap();
         let output = serde_json::to_value(tool.output_schema.as_ref().unwrap()).unwrap();
         assert_eq!(output["$defs"]["ServerId"]["type"], "string");
+        let guidance = &output["$defs"]["WorkspaceSymbolGuidanceReason"]["enum"];
+        assert!(
+            guidance
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("not_started"))
+        );
+        assert!(
+            guidance
+                .as_array()
+                .unwrap()
+                .contains(&Value::from("initializing"))
+        );
         let outcomes = output["$defs"]["ServerOutcome"]["oneOf"]
             .as_array()
             .unwrap();
@@ -1437,6 +1452,7 @@ mod tests {
             names,
             BTreeSet::from([
                 "answered",
+                "not_started",
                 "initializing",
                 "unavailable",
                 "timed_out",
@@ -1483,6 +1499,7 @@ mod tests {
                     }
                 }
                 if before.name == "workspace_symbol_search" && schema_index == 1 {
+                    compact_known_string_enums(&mut old, &["/$defs/WorkspaceSymbolGuidanceReason"]);
                     // The public finite outcome contract is checked separately above.
                     for schema in [&mut old, &mut new] {
                         schema

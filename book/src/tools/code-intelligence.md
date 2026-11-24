@@ -266,7 +266,15 @@ This tool has no document to route on, so mcpls asks every server that may answe
 With two or more eligible servers, requests run concurrently under each server's `request_timeout_seconds`. The merged response waits for all outcomes, so a slow peer can delay it until that peer's deadline. Successful results remain available when another server fails or times out. The result also carries:
 
 - `server` on every symbol: the server that produced it.
-- `servers`: one entry per asked server, in config order, with an `outcome` of `answered` (and `symbols`, the count of navigable symbols before `kind_filter` and `limit`), `initializing`, `unavailable` (failed to start, or its process died; the search never restarts it, so call `restart_server`), `timed_out`, `failed`, or `capability_not_advertised`. An `answered` entry with `symbols: 0` carries its own `index_coverage` note, and the top-level `index_coverage` is then omitted. An `answered` entry also carries `indexing_in_progress: true` when that server was still loading its workspace index while it answered, so its list may be incomplete; the field is omitted otherwise. It is a separate signal from `index_coverage`.
+- `servers` lists eligible servers in config order. The `outcome` is `answered`, `not_started`, `initializing`, `unavailable`, `timed_out`, `failed`, or `capability_not_advertised`. For `unavailable`, use `restart_server` to recover a provider that failed to start or died.
+- An `answered` row includes `symbols`, the count of navigable symbols before applying `kind_filter` and `limit`. When the count is zero, the row carries its own `index_coverage` note. The top-level `index_coverage` is omitted in multi-provider results. An `answered` row includes `indexing_in_progress: true` if the provider was still loading its index while it answered. Its results can be incomplete.
+
+In dispatcher mode, `not_started` means an eligible lazy provider was idle
+when sampled. Repeating a search with a ready provider that supports workspace
+symbols leaves idle peers idle. Make a file-scoped request with the absolute
+path of a source file in the idle provider's language, then retry. Use the tool
+name advertised by `tools/list`. For `initializing`, retry after startup.
+Startup can advance during a search.
 
 Symbols are concatenated in configuration order. Exact duplicates within each producer are removed before the retained-result budget is consumed. Identical symbols from different producers remain separate, each with its own `server`. `kind_filter` and one global `limit` apply to the merged set (`truncated: true` marks a cut). A server that answers early cannot reorder the result. If no server answers, the call fails with the most specific error instead of returning an empty list, so an empty `symbols` next to a non-`answered` outcome means "that server could not say", not "no such symbol".
 

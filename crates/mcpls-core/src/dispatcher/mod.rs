@@ -3,7 +3,7 @@
 mod discovery;
 mod profile;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -19,7 +19,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::WorkspaceRuntime;
-use crate::config::{DispatcherConfig, ServerConfig, ToolKind, WorkspaceTrust, base_language_id};
+use crate::config::{
+    DispatcherConfig, ServerConfig, ServerId, ToolKind, WorkspaceTrust, base_language_id,
+};
 use crate::mcp::McplsServer;
 
 type Result<T> = std::result::Result<T, DispatchError>;
@@ -1289,6 +1291,13 @@ impl Resident {
             let selected = runtime
                 .translator
                 .dispatcher_demand_route(language.as_ref(), tool);
+            if tool == ToolKind::WorkspaceSymbols
+                && selected
+                    .as_ref()
+                    .is_some_and(|id| runtime.translator.workspace_symbols_can_skip_demand(id))
+            {
+                return Ok(());
+            }
             return self
                 .demand_selected(runtime, |config| selected.as_ref() == Some(&config.id()))
                 .await;
@@ -1319,6 +1328,17 @@ impl Resident {
         }
         self.demand_selected(runtime, |config| config.language_id == language)
             .await
+    }
+
+    /// Sample applicable servers that have not been launched in this runtime.
+    pub(crate) async fn idle_servers(&self) -> HashSet<ServerId> {
+        let mut idle = HashSet::new();
+        for start in self.servers.get().into_iter().flatten() {
+            if !start.state.lock().await.launched {
+                idle.insert(start.config.server_config().id());
+            }
+        }
+        idle
     }
 
     pub(crate) async fn demand_named(

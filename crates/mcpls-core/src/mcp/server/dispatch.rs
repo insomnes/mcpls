@@ -1,5 +1,6 @@
 //! Workspace selection wraps the unchanged per-runtime tool implementations.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -12,8 +13,12 @@ use super::{
     ToolRouter, parse_client_path, parse_uri,
 };
 use crate::bridge::{Translator, file_move_parent};
+use crate::config::ServerId;
 use crate::dispatcher::{CallTargetWorkspace, DispatchError, Lease};
 use crate::mcp::tool_support::CoverageScope;
+
+#[derive(Clone)]
+pub(super) struct IdleWorkspaceSymbolProviders(pub(super) HashSet<ServerId>);
 
 fn selector(
     arguments: &serde_json::Map<String, Value>,
@@ -590,6 +595,11 @@ impl McplsServer {
                 .map_err(DispatchError::wire)?;
         }
         let server = self.runtime_session(&lease).await?;
+        if name == "workspace_symbol_search" {
+            context
+                .extensions
+                .insert(IdleWorkspaceSymbolProviders(resident.idle_servers().await));
+        }
         // Keep the token-checked connection through every dispatch await.
         let continuation = origin.is_some();
         let (origin, expected_incarnation) = origin.unzip();

@@ -1084,7 +1084,7 @@ pub struct ServerOutcome {
     /// What the server did for this call.
     #[serde(flatten)]
     pub status: ServerStatus,
-    /// Guidance for an empty answer or a recognized request failure.
+    /// Guidance for an empty answer, pending startup, or recognized failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "WorkspaceSymbolGuidance")]
     pub guidance: Option<WorkspaceSymbolGuidance>,
@@ -1106,6 +1106,8 @@ pub enum ServerStatus {
         #[serde(default, skip_serializing_if = "is_false")]
         indexing_in_progress: bool,
     },
+    /// The lazy provider has not started; make a file request to start it.
+    NotStarted,
     /// The server has not finished starting; retry later.
     Initializing,
     /// Failed to start or died; this search never restarts it (use `restart_server`).
@@ -1137,17 +1139,27 @@ pub enum WorkspaceSymbolGuidanceReason {
     FilteredByKind,
     /// TypeScript could not find a project for the search.
     TypescriptNoProject,
+    /// The lazy provider has not started.
+    NotStarted,
+    /// The provider is starting.
+    Initializing,
 }
 
 impl WorkspaceSymbolGuidance {
     pub(crate) fn for_reason(reason: WorkspaceSymbolGuidanceReason) -> Self {
-        use WorkspaceSymbolGuidanceReason::{FilteredByKind, NoCandidates, TypescriptNoProject};
+        use WorkspaceSymbolGuidanceReason::{
+            FilteredByKind, Initializing, NoCandidates, NotStarted, TypescriptNoProject,
+        };
 
         let next_action = match reason {
             NoCandidates | FilteredByKind => {
                 "The provider selects candidates before kind filtering. Try a more specific or qualified query, or open a likely file with get_document_outline. Use the tool name from tools/list, including any configured prefix."
             }
             TypescriptNoProject => crate::error::TYPESCRIPT_NO_PROJECT_NEXT_ACTION,
+            NotStarted => {
+                "Make a file-scoped request with the absolute path of a source file in this provider's language, then retry the search."
+            }
+            Initializing => "Retry the search after the provider finishes starting.",
         };
         Self {
             reason,

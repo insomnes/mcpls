@@ -66,7 +66,7 @@ use crate::bridge::{
     PositionRange, ReferencesResult, RenameResult, RestartServerResult, RouteSignals,
     SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult,
     SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolGuidance,
-    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult,
+    WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, WorkspaceSymbolServerStatus,
 };
 use crate::config::{McpConfig, ProjectConfigStatus, ToolPrefix, ToolProfile};
 use crate::dispatcher::CallTargetWorkspace;
@@ -1760,17 +1760,32 @@ impl McplsServer {
 
     /// Search for symbols across the workspace.
     #[tool(
-        description = concat!("Search workspace symbols by name. Multiple eligible servers run concurrently; symbols identify their server and servers lists typed outcomes in configuration order. Unavailable servers are not restarted. include_targets:true adds portable targets or unavailable reasons; default false. Supports partial matching and fuzzy search. `limit` is capped at a fixed server-side maximum regardless of the value requested; `truncated: true` on the result means more matches exist than are returned. Optional guidance explains empty answers and TypeScript project recovery. Find it on the result, the relevant server row, or in TypeScript error data. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
+        description = concat!("Find workspace symbols by partial or fuzzy name. Symbols name their server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
         title = "Workspace Symbol Search"
     )]
     async fn workspace_symbol_search(
         &self,
-        Parameters(WorkspaceSymbolParams {
+        Parameters(params): Parameters<WorkspaceSymbolParams>,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<WorkspaceSymbolResult>, McpError> {
+        self.search_workspace_symbols(
+            params,
+            context
+                .extensions
+                .get::<dispatch::IdleWorkspaceSymbolProviders>(),
+        )
+        .await
+    }
+
+    async fn search_workspace_symbols(
+        &self,
+        WorkspaceSymbolParams {
             include_targets,
             query,
             kind_filter,
             limit,
-        }): Parameters<WorkspaceSymbolParams>,
+        }: WorkspaceSymbolParams,
+        idle: Option<&dispatch::IdleWorkspaceSymbolProviders>,
     ) -> Result<Json<WorkspaceSymbolResult>, McpError> {
         let kind_filter = parse_kind_filter(kind_filter, KindFilterField::KindFilter)?;
         let query = crate::bridge::WorkspaceQuery::new(query).map_err(client_input_error)?;
@@ -1780,6 +1795,19 @@ impl McplsServer {
             .handle_workspace_symbol(query, kind_filter, limit)
             .await
             .map_err(|error| self.render_error(error))?;
+        if let Some(idle) = idle {
+            for row in &mut result.servers {
+                if row.status == WorkspaceSymbolServerStatus::Initializing {
+                    let reason = if idle.0.contains(&row.server) {
+                        row.status = WorkspaceSymbolServerStatus::NotStarted;
+                        WorkspaceSymbolGuidanceReason::NotStarted
+                    } else {
+                        WorkspaceSymbolGuidanceReason::Initializing
+                    };
+                    row.guidance = Some(WorkspaceSymbolGuidance::for_reason(reason));
+                }
+            }
+        }
         if include_targets {
             let entries = result
                 .symbols
@@ -4092,18 +4120,17 @@ mod tests {
     #[tokio::test]
     async fn test_workspace_symbol_search_rejects_over_long_query_as_invalid_params() {
         let server = create_test_server();
-        let params = |query: String| {
-            Parameters(WorkspaceSymbolParams {
-                include_targets: false,
-                query,
-                kind_filter: None,
-                limit: 10,
-            })
+        let params = |query: String| WorkspaceSymbolParams {
+            include_targets: false,
+            query,
+            kind_filter: None,
+            limit: 10,
         };
         let err = server
-            .workspace_symbol_search(params(
-                "q".repeat(crate::bridge::MAX_WORKSPACE_QUERY_BYTES + 1),
-            ))
+            .search_workspace_symbols(
+                params("q".repeat(crate::bridge::MAX_WORKSPACE_QUERY_BYTES + 1)),
+                None,
+            )
             .await
             .map(|_| ())
             .unwrap_err();
@@ -4111,7 +4138,7 @@ mod tests {
         assert!(err.message.contains("query"), "{}", err.message);
 
         let err = server
-            .workspace_symbol_search(params(String::new()))
+            .search_workspace_symbols(params(String::new()), None)
             .await
             .map(|_| ())
             .unwrap_err();
@@ -4186,7 +4213,7 @@ mod tests {
         ] {
             let params = symbols(kind.into()).unwrap();
             let code = server
-                .workspace_symbol_search(Parameters(params))
+                .search_workspace_symbols(params, None)
                 .await
                 .map(|_| ())
                 .unwrap_err()
@@ -4239,7 +4266,7 @@ mod tests {
         .unwrap();
         errors.push(
             server
-                .workspace_symbol_search(Parameters(long_symbols))
+                .search_workspace_symbols(long_symbols, None)
                 .await
                 .map(|_| ()),
         );
@@ -5425,13 +5452,13 @@ mod tests {
     #[tokio::test]
     async fn test_workspace_symbol_search_tool_with_params() {
         let server = create_test_server();
-        let params = Parameters(WorkspaceSymbolParams {
+        let params = WorkspaceSymbolParams {
             include_targets: false,
             query: "User".to_string(),
             kind_filter: None,
             limit: 100,
-        });
-        let result = server.workspace_symbol_search(params).await;
+        };
+        let result = server.search_workspace_symbols(params, None).await;
         assert!(result.is_err());
     }
 
@@ -10359,12 +10386,15 @@ sleep 0.3
                 .await
                 .map(|_| ()),
             McpTool::WorkspaceSymbolSearch => server
-                .workspace_symbol_search(Parameters(WorkspaceSymbolParams {
-                    include_targets: false,
-                    query: "main".to_string(),
-                    kind_filter: None,
-                    limit: 10,
-                }))
+                .search_workspace_symbols(
+                    WorkspaceSymbolParams {
+                        include_targets: false,
+                        query: "main".to_string(),
+                        kind_filter: None,
+                        limit: 10,
+                    },
+                    None,
+                )
                 .await
                 .map(|_| ()),
             McpTool::GetCodeActions => server
