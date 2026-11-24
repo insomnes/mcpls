@@ -447,8 +447,7 @@ pub(super) fn shape_schema(router: &mut ToolRouter<McplsServer>) {
             .unwrap_or_default();
         let batch = json!({"type":"object","required":["results","truncated"],"properties":{"truncated":{"type":"boolean"},"results":{"type":"array","items":{"type":"object","required":["input_index","file_path","status","truncated"],"properties":{"input_index":{"type":"integer","minimum":0},"file_path":{"type":"string"},"status":{"enum":["ok","error"]},"truncated":{"type":"boolean"},"omitted_diagnostics":{"type":"integer","minimum":0},"report":{"$ref":"#/$defs/DiagnosticsReport"},"error":{"type":"object","required":["code","message","retryable"],"properties":{"code":{"type":"integer"},"message":{"type":"string"},"retryable":{"type":"boolean"}}}},"oneOf":[{"required":["report","omitted_diagnostics"],"not":{"required":["error"]},"properties":{"status":{"const":"ok"}}},{"required":["error"],"not":{"required":["report"]},"properties":{"status":{"const":"error"}}}]}}}});
         definitions.insert("DiagnosticsReport".into(), Value::Object(single));
-        if let Value::Object(shaped) =
-            json!({"$defs":definitions,"anyOf":[{"$ref":"#/$defs/DiagnosticsReport"},batch]})
+        if let Value::Object(shaped) = json!({"type":"object","$defs":definitions,"anyOf":[{"$ref":"#/$defs/DiagnosticsReport"},batch]})
         {
             *output = std::sync::Arc::new(shaped);
         }

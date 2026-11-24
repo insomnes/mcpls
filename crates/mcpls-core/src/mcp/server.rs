@@ -817,6 +817,8 @@ impl McplsServer {
                 self.context.mcp.tool_prefix.as_ref(),
                 "get_workspace_status",
             ));
+            let output = route.attr.output_schema.get_or_insert_with(Arc::default);
+            Arc::make_mut(output).insert("type".into(), "object".into());
             let title = route.attr.title.clone();
             route.attr.annotations = Some(ToolAnnotations::from_raw(
                 title,
@@ -10277,6 +10279,67 @@ sleep 0.3
                 "tool `{}` has no output_schema",
                 tool.name
             );
+        }
+    }
+
+    /// MCP 2025 clients require explicit object roots on advertised schemas.
+    #[tokio::test]
+    async fn test_tool_schema_object_roots_over_mcp() {
+        use crate::config::{DispatcherConfig, ServerConfig};
+        use crate::dispatcher::Dispatcher;
+
+        for (dispatcher_mode, tool_profile, prefix, expected_count) in [
+            (false, ToolProfile::Agent, None, 38),
+            (false, ToolProfile::Full, None, 41),
+            (true, ToolProfile::Agent, None, 39),
+            (true, ToolProfile::Full, None, 42),
+            (true, ToolProfile::Agent, Some("test"), 39),
+        ] {
+            let mcp = McpConfig {
+                tool_profile,
+                tool_prefix: prefix.map(|prefix| prefix.parse().unwrap()),
+                ..Default::default()
+            };
+            let mut server =
+                create_test_server_with_mcp_config(ProjectConfigStatus::NotIgnored, mcp.clone());
+            let dispatcher = dispatcher_mode.then(|| {
+                Dispatcher::new(ServerConfig {
+                    mcp,
+                    dispatcher: Some(DispatcherConfig {
+                        enabled: true,
+                        ..Default::default()
+                    }),
+                    lsp_servers: Vec::new(),
+                    ..Default::default()
+                })
+                .unwrap()
+            });
+            if let Some(dispatcher) = &dispatcher {
+                server = server.with_dispatcher(dispatcher.clone());
+            }
+            let (listed, _) =
+                request_over_the_wire(server, "tools/list", serde_json::json!({})).await;
+            if let Some(dispatcher) = dispatcher {
+                dispatcher.shutdown().await;
+            }
+
+            let tools = listed["result"]["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), expected_count);
+            let workspace_status = prefix.map_or_else(
+                || "get_workspace_status".to_owned(),
+                |prefix| format!("{prefix}_get_workspace_status"),
+            );
+            assert_eq!(
+                tools.iter().any(|tool| tool["name"] == workspace_status),
+                dispatcher_mode
+            );
+            for tool in tools {
+                let name = &tool["name"];
+                assert_eq!(tool["inputSchema"]["type"], "object", "{name}: inputSchema");
+                if let Some(output) = tool.get("outputSchema") {
+                    assert_eq!(output["type"], "object", "{name}: outputSchema");
+                }
+            }
         }
     }
 

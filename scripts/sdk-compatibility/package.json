@@ -1,0 +1,7 @@
+{
+  "name": "mcpls-sdk-compatibility",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0"
+  },
+  "private": true
+}

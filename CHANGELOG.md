@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Declare object roots for the `get_diagnostics` and dispatcher
+  `get_workspace_status` output schemas so MCP 2025 clients can discover tools.
 - Update `url` to 2.5.9 for RUSTSEC-2026-0592. Add a scoped `cargo deny`
   exception for the `chrono` maintenance advisory RUSTSEC-2026-0543.
 - Fix the Linux forced-kill process-tree test race by waiting for the child

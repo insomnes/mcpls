@@ -141,6 +141,22 @@ mcpls/
 - Use `rstest` for parameterized tests
 - Aim for meaningful coverage, not just high percentages
 
+#### MCP SDK compatibility
+
+Build mcpls with HTTP support, then pass the binary to the compatibility check.
+Run this on Unix with Python 3.11 or later, uv, Node.js 24 or later, npm, Go
+1.25 or later, and the repository's Rust toolchain.
+
+```sh
+cargo build --locked -p mcpls --features transport-http
+python3 scripts/test-sdk-compatibility.py target/debug/mcpls
+```
+
+The check uses locked SDK environments, an ephemeral loopback listener, and
+temporary workspaces with the fixture language server. It prints the executable
+SHA-256 and the negotiated protocol and result for each client. Pass a release
+binary to check the same executable you intend to install.
+
 ## Architecture Decisions
 
 Major architectural decisions are documented in `docs/adr/`. When proposing significant changes:
