@@ -64,7 +64,7 @@ use crate::bridge::{
     HoverResult, IncomingCallsResult, Indexed, InlayHintsResult, KindFilter, KindFilterField,
     KindFilterInput, NotificationCache, OutgoingCallsResult, Position, PositionEncoding,
     PositionRange, ReferencesResult, RenameResult, RestartServerResult, RouteSignals,
-    SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult,
+    SelectionRangesResult, ServerLogsResult, ServerMessagesResult, SignatureHelpResult, SymbolName,
     SymbolTarget, Translator, TypeHierarchyResult, WorkspaceRoots, WorkspaceSymbolGuidance,
     WorkspaceSymbolGuidanceReason, WorkspaceSymbolResult, WorkspaceSymbolServerStatus,
 };
@@ -1675,7 +1675,7 @@ impl McplsServer {
 
     /// Return compact document navigation.
     #[tool(
-        description = "Server-order symbols. next_action offers recovery for a first-page dotted query with no matches. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
+        description = "Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
         title = "Document Outline"
     )]
     async fn get_document_outline(
@@ -1720,16 +1720,23 @@ impl McplsServer {
             && let Some(query) = qualified_query.as_deref()
             && let Some((_, leaf)) = query.rsplit_once('.')
         {
-            let symbol_context = prefixed_tool_name(
-                self.context.mcp.tool_prefix.as_ref(),
-                McpTool::GetSymbolContext.name(),
-            );
+            let named_call = if SymbolName::new(query).is_ok() {
+                let symbol_context = prefixed_tool_name(
+                    self.context.mcp.tool_prefix.as_ref(),
+                    McpTool::GetSymbolContext.name(),
+                );
+                let qualified_name = serde_json::json!(query);
+                format!(
+                    " If you know the qualified name, call {symbol_context} with the same \
+                     file_path and symbol_name: {qualified_name}."
+                )
+            } else {
+                String::new()
+            };
             let leaf = serde_json::json!(leaf);
-            let qualified_name = serde_json::json!(query);
             result.next_action = Some(format!(
                 "Outline query matches a case-sensitive substring of each symbol's own name. \
-                 Try query: {leaf} and select the matching name_path. If you know the qualified name, \
-                 call {symbol_context} with the same file_path and symbol_name: {qualified_name}."
+                 Try query: {leaf} and select the matching name_path.{named_call}"
             ));
         }
         if include_targets {
@@ -7413,7 +7420,7 @@ sleep 0.3
                 }
             }
         });
-        let outline = |query| {
+        let outline = |query: &str| {
             tools_call_over_the_wire(
                 fixture.server.for_new_session(),
                 json!({"name":"nav_get_document_outline", "arguments":{
@@ -7429,6 +7436,16 @@ sleep 0.3
         assert!(hint.contains("name_path"));
         assert!(hint.contains("nav_get_symbol_context"));
         assert!(hint.contains(r#"symbol_name: "Parser.parse""#));
+
+        for (owner_bytes, named_call) in [(250, true), (251, false)] {
+            let query = format!("{}.parse", "P".repeat(owner_bytes));
+            let response = outline(&query).await;
+            let page = &response["result"]["structuredContent"];
+            assert_eq!(page["symbols"], json!([]));
+            let hint = page["next_action"].as_str().unwrap();
+            assert!(hint.contains(r#"query: "parse""#));
+            assert_eq!(hint.contains("nav_get_symbol_context"), named_call);
+        }
 
         for (query, names) in [
             ("parse", json!([["Parser", "parse"]])),

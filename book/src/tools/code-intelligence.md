@@ -466,7 +466,8 @@ no matches, the result includes `next_action`. For example, after a miss for
 `Parser.parse`, try `query: "parse"` and choose the matching `name_path`. If you
 know the qualified name, call `get_symbol_context` with the same `file_path` and
 `symbol_name: "Parser.parse"`. The hint uses the tool name from your catalog,
-including any configured prefix.
+including any configured prefix. If the qualified name exceeds the
+256-byte `symbol_name` limit after trimming, use the leaf query and `name_path`.
 
 Hierarchical responses use depth-first server order, preserve ancestor names, and navigate to the symbol's selection start.
 Flat responses retain server order and the supplied container name as one path segment.
