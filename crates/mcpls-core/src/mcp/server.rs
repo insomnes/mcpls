@@ -1760,7 +1760,7 @@ impl McplsServer {
 
     /// Search for symbols across the workspace.
     #[tool(
-        description = concat!("Find workspace symbols by partial or fuzzy name. Symbols name their server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
+        description = concat!("Find workspace symbols by partial or fuzzy name. Multi-provider results name each symbol's server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
         title = "Workspace Symbol Search"
     )]
     async fn workspace_symbol_search(
