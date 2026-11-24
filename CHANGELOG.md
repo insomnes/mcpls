@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Suggest how to recover when a first-page `get_document_outline` query for a
+  dotted name finds no matches.
 - Require the returned `source_revision` for positive `get_document_outline`
   offsets. Restart at offset zero on `stale_continuation` after a source edit.
 - Add opt-in portable targets for callers and callees. Pass a returned

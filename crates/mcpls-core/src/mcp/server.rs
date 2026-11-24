@@ -1675,7 +1675,7 @@ impl McplsServer {
 
     /// Return compact document navigation.
     #[tool(
-        description = "Server-order symbols. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
+        description = "Server-order symbols. next_action offers recovery for a first-page dotted query with no matches. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
         title = "Document Outline"
     )]
     async fn get_document_outline(
@@ -1696,6 +1696,15 @@ impl McplsServer {
         let file_path = parse_client_path(file_path)?;
         let kind_filter = parse_kind_filter(kind_filter, KindFilterField::KindFilter)?;
         let translator = &self.context.translator;
+        let qualified_query = query
+            .as_ref()
+            .filter(|query| {
+                offset == 0
+                    && query.len() <= crate::bridge::MAX_WORKSPACE_QUERY_BYTES
+                    && query.contains('.')
+                    && query.split('.').all(|segment| !segment.is_empty())
+            })
+            .cloned();
         let mut result = translator
             .handle_document_outline(
                 file_path.clone(),
@@ -1707,6 +1716,22 @@ impl McplsServer {
             )
             .await
             .map_err(|error| self.render_error(error))?;
+        if result.symbols.is_empty()
+            && let Some(query) = qualified_query.as_deref()
+            && let Some((_, leaf)) = query.rsplit_once('.')
+        {
+            let symbol_context = prefixed_tool_name(
+                self.context.mcp.tool_prefix.as_ref(),
+                McpTool::GetSymbolContext.name(),
+            );
+            let leaf = serde_json::json!(leaf);
+            let qualified_name = serde_json::json!(query);
+            result.next_action = Some(format!(
+                "Outline query matches a case-sensitive substring of each symbol's own name. \
+                 Try query: {leaf} and select the matching name_path. If you know the qualified name, \
+                 call {symbol_context} with the same file_path and symbol_name: {qualified_name}."
+            ));
+        }
         if include_targets {
             let uri = crate::bridge::path_to_uri(file_path.as_path())
                 .map_err(|error| self.render_error(error))?;
@@ -7350,6 +7375,78 @@ sleep 0.3
                 .unwrap()
                 .contains("offset zero")
         );
+        responder.abort();
+    }
+
+    #[tokio::test]
+    async fn outline_dotted_name_guidance_over_mcp() {
+        use serde_json::json;
+
+        use crate::test_lsp::{read_framed_message, write_response};
+
+        let mut fixture = support_fixture(
+            vec![(
+                "rust",
+                "rust",
+                capabilities_advertising(Capability::DocumentSymbols),
+            )],
+            McpConfig {
+                tool_prefix: Some("nav".parse().unwrap()),
+                ..McpConfig::default()
+            },
+        );
+        let mut fake = fixture.fake_servers.pop().unwrap();
+        let responder = tokio::spawn(async move {
+            let mut wire = tokio::io::BufReader::new(&mut fake.write_stdout);
+            let range = json!({"start":{"line":0,"character":0},"end":{"line":0,"character":1}});
+            let symbols = json!([
+                {"name":"Parser", "kind":5, "range":range, "selectionRange":range, "children":[
+                    {"name":"parse", "kind":6, "range":range, "selectionRange":range}
+                ]},
+                {"name":"literal.name", "kind":12, "range":range, "selectionRange":range}
+            ]);
+            loop {
+                let request = read_framed_message(&mut wire).await;
+                if request["method"] == "textDocument/documentSymbol" {
+                    write_response(&mut fake.read_half_stdin, &request["id"], symbols.clone())
+                        .await;
+                }
+            }
+        });
+        let outline = |query| {
+            tools_call_over_the_wire(
+                fixture.server.for_new_session(),
+                json!({"name":"nav_get_document_outline", "arguments":{
+                    "file_path":fixture.file, "query":query
+                }}),
+            )
+        };
+        let response = outline("Parser.parse").await;
+        let page = &response["result"]["structuredContent"];
+        assert_eq!(page["symbols"], json!([]));
+        let hint = page["next_action"].as_str().unwrap();
+        assert!(hint.contains(r#"query: "parse""#));
+        assert!(hint.contains("name_path"));
+        assert!(hint.contains("nav_get_symbol_context"));
+        assert!(hint.contains(r#"symbol_name: "Parser.parse""#));
+
+        for (query, names) in [
+            ("parse", json!([["Parser", "parse"]])),
+            ("literal.name", json!([["literal.name"]])),
+            ("absent", json!([])),
+            ("Parser..parse", json!([])),
+        ] {
+            let response = outline(query).await;
+            let page = &response["result"]["structuredContent"];
+            let paths: Vec<_> = page["symbols"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|symbol| &symbol["name_path"])
+                .collect();
+            assert_eq!(json!(paths), names);
+            assert!(page.get("next_action").is_none(), "{page}");
+        }
         responder.abort();
     }
 

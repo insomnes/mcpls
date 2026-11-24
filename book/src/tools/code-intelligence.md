@@ -461,6 +461,13 @@ each kind separately when both are required. An ancestor named `Handler` does
 not make its child `run` match `query:"Handler"`; case must also match.
 A filtered empty result does not prove the symbol is absent.
 
+When a first-page query with two or more nonempty dot-separated segments finds
+no matches, the result includes `next_action`. For example, after a miss for
+`Parser.parse`, try `query: "parse"` and choose the matching `name_path`. If you
+know the qualified name, call `get_symbol_context` with the same `file_path` and
+`symbol_name: "Parser.parse"`. The hint uses the tool name from your catalog,
+including any configured prefix.
+
 Hierarchical responses use depth-first server order, preserve ancestor names, and navigate to the symbol's selection start.
 Flat responses retain server order and the supplied container name as one path segment.
 Their `fidelity` is `flat`, and their range-start navigation positions are approximate.

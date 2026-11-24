@@ -272,6 +272,7 @@ impl Translator {
         let next_offset = truncated.then(|| offset.saturating_add(symbols.len()));
         Ok(DocumentOutlineResult {
             symbols,
+            next_action: None,
             fidelity,
             truncated,
             next_offset,

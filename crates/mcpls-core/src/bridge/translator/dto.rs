@@ -1024,6 +1024,10 @@ pub struct OutlineSymbol {
 pub struct DocumentOutlineResult {
     /// Matching navigation entries.
     pub symbols: Vec<OutlineSymbol>,
+    /// Recovery guidance for a first-page dotted query with no matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub next_action: Option<String>,
     /// Ancestry supplied by the server.
     pub fidelity: super::SymbolFidelity,
     /// Further matching entries remain.

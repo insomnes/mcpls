@@ -4455,7 +4455,7 @@
   {
     "name": "get_document_outline",
     "title": "Document Outline",
-    "description": "Server-order symbols. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
+    "description": "Server-order symbols. next_action offers recovery for a first-page dotted query with no matches. Use next_offset as offset with source_revision, same file and filters, and any runtime_generation. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns. Limit bounds output.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4674,6 +4674,9 @@
       "properties": {
         "fidelity": {
           "$ref": "#/$defs/SymbolFidelity"
+        },
+        "next_action": {
+          "type": "string"
         },
         "next_offset": {
           "format": "uint",
