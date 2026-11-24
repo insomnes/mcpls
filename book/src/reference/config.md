@@ -291,7 +291,9 @@ Values are never printed in logs or debug output.
 project_markers = ["Cargo.toml", "rust-toolchain.toml"]
 ```
 
-The server is applicable when any marker matches. For each workspace root, mcpls checks for markers at the root first. It then searches recursively up to `heuristics_max_depth`, respecting `.gitignore` and the repository's local `.git/info/exclude` rules. Linked worktrees use the shared `info/exclude` file. The recursive search also skips directories such as `node_modules`, `target`, and `.git`. An empty list or no table makes the server applicable to every workspace.
+The server is applicable when any marker matches. For each workspace root, mcpls checks for markers at the root first. It then searches recursively up to `heuristics_max_depth` and skips directories such as `node_modules`, `target`, and `.git`. An empty list or no table makes the server applicable to every workspace.
+
+When the workspace root is a Git checkout root, the recursive search respects `.gitignore` and local `.git/info/exclude` rules. Linked worktrees use the shared `info/exclude` file. For a workspace rooted below the checkout, the parent checkout's `info/exclude` and ancestor `.gitignore` files fall outside the search.
 
 ### `name`
 

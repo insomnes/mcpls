@@ -59,8 +59,8 @@ pub struct ServerHeuristics {
     ///
     /// A match makes the server applicable. The search checks each workspace root
     /// directly, then searches recursively up to `heuristics_max_depth`. The recursive
-    /// search respects Git ignore rules and skips directories such as `node_modules`,
-    /// `target`, and `.git`.
+    /// search skips directories such as `node_modules`, `target`, and `.git`. For Git
+    /// checkout roots, it respects `.gitignore` and local `info/exclude` rules.
     ///
     /// If empty, the server will always attempt to spawn.
     #[serde(default)]

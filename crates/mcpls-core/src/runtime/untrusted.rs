@@ -630,9 +630,22 @@ mod plan_tests {
         );
     }
 
-    fn git_fixture_command(root: &Path, args: &[&str]) {
-        let output = std::process::Command::new("git")
+    fn git_fixture_command(root: &Path, empty_config: &Path, args: &[&str]) {
+        let mut git = std::process::Command::new("git");
+        // Git hooks can export variables that redirect commands to their own checkout.
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_")
+            {
+                git.env_remove(name);
+            }
+        }
+        let output = git
             .current_dir(root)
+            .env("GIT_CONFIG_GLOBAL", empty_config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .args(args)
             .output()
             .unwrap();
@@ -645,11 +658,14 @@ mod plan_tests {
 
     fn check_plan_respects_git_info_exclude(linked: bool) {
         let temp = tempfile::TempDir::new().unwrap();
+        let empty_config = temp.path().join("empty-git-config");
+        std::fs::write(&empty_config, "").unwrap();
         let main = temp.path().join("main");
         std::fs::create_dir(&main).unwrap();
-        git_fixture_command(&main, &["init", "--template="]);
+        git_fixture_command(&main, &empty_config, &["init", "--template="]);
         git_fixture_command(
             &main,
+            &empty_config,
             &[
                 "-c",
                 "user.name=Test",
@@ -667,7 +683,11 @@ mod plan_tests {
         std::fs::write(info.join("exclude"), "/local-artifacts/\n").unwrap();
 
         let root = if linked {
-            git_fixture_command(&main, &["worktree", "add", "--detach", "../linked"]);
+            git_fixture_command(
+                &main,
+                &empty_config,
+                &["worktree", "add", "--detach", "../linked"],
+            );
             temp.path().join("linked")
         } else {
             main
