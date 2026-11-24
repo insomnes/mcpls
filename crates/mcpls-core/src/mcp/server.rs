@@ -2587,11 +2587,21 @@ impl McplsServer {
     )]
     async fn get_inlay_hints(
         &self,
-        Parameters(InlayHintsParams {
+        Parameters(params): Parameters<InlayHintsParams>,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<Indexed<InlayHintsResult>>, McpError> {
+        self.get_inlay_hints_in_workspace(params, context.extensions.get::<CallTargetWorkspace>())
+            .await
+    }
+
+    async fn get_inlay_hints_in_workspace(
+        &self,
+        InlayHintsParams {
             file_path,
             range,
             include_targets,
-        }): Parameters<InlayHintsParams>,
+        }: InlayHintsParams,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<Json<Indexed<InlayHintsResult>>, McpError> {
         let file_path = parse_client_path(file_path)?;
         let range = parse_range(&range)?;
@@ -2600,7 +2610,7 @@ impl McplsServer {
             return self.structured_result(translator.handle_inlay_hints(file_path, range).await);
         }
         let (mut result, selections) = translator
-            .list_inlay_hints(file_path, range, true)
+            .list_inlay_hints(file_path, range, true, workspace)
             .await
             .map_err(|error| self.render_error(error))?;
         if let Some(selections) = selections {
@@ -2631,10 +2641,23 @@ impl McplsServer {
     )]
     async fn resolve_inlay_hint(
         &self,
-        Parameters(ResolveInlayHintParams {
+        Parameters(params): Parameters<ResolveInlayHintParams>,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<ResolveInlayHintResult>, McpError> {
+        self.resolve_inlay_hint_in_workspace(
+            params,
+            context.extensions.get::<CallTargetWorkspace>(),
+        )
+        .await
+    }
+
+    async fn resolve_inlay_hint_in_workspace(
+        &self,
+        ResolveInlayHintParams {
             file_path,
             hint_ref,
-        }): Parameters<ResolveInlayHintParams>,
+        }: ResolveInlayHintParams,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<Json<ResolveInlayHintResult>, McpError> {
         let path = parse_client_path(file_path)?;
         let translator = &self.context.translator;
@@ -2647,7 +2670,7 @@ impl McplsServer {
             .filter(|selected| selected.origin.path == path.as_path())
             .ok_or_else(inlay_hints::stale_reference)?;
         match translator
-            .handle_resolve_inlay_hint(&path, &selected.origin, &selected.item)
+            .handle_resolve_inlay_hint(&path, &selected.origin, &selected.item, workspace)
             .await
             .map_err(|error| self.render_error(error))?
         {
@@ -4540,11 +4563,14 @@ mod tests {
                     .await
                     .map(|_| ()),
                 server
-                    .get_inlay_hints(Parameters(InlayHintsParams {
-                        include_targets: false,
-                        file_path: PathBuf::from("/ws/a.rs"),
-                        range: range((line, character), (line, character)),
-                    }))
+                    .get_inlay_hints_in_workspace(
+                        InlayHintsParams {
+                            include_targets: false,
+                            file_path: PathBuf::from("/ws/a.rs"),
+                            range: range((line, character), (line, character)),
+                        },
+                        None,
+                    )
                     .await
                     .map(|_| ()),
             ];
@@ -4555,11 +4581,14 @@ mod tests {
         }
 
         let reversed = server
-            .get_inlay_hints(Parameters(InlayHintsParams {
-                include_targets: false,
-                file_path: PathBuf::from("/ws/a.rs"),
-                range: range((3, 1), (2, 1)),
-            }))
+            .get_inlay_hints_in_workspace(
+                InlayHintsParams {
+                    include_targets: false,
+                    file_path: PathBuf::from("/ws/a.rs"),
+                    range: range((3, 1), (2, 1)),
+                },
+                None,
+            )
             .await;
         assert_eq!(
             reversed.map(|_| ()).unwrap_err().code,
@@ -6817,7 +6846,7 @@ sleep 0.3
     #[tokio::test]
     async fn test_get_inlay_hints_tool_with_params() {
         let (server, _temp_dir, test_file) = create_test_server_with_real_file();
-        let params = Parameters(InlayHintsParams {
+        let params = InlayHintsParams {
             include_targets: false,
             file_path: PathBuf::from(test_file.to_str().unwrap()),
             range: RangeParams {
@@ -6826,9 +6855,9 @@ sleep 0.3
                 end_line: 10,
                 end_character: 1,
             },
-        });
+        };
 
-        let result = server.get_inlay_hints(params).await;
+        let result = server.get_inlay_hints_in_workspace(params, None).await;
         assert!(result.is_err());
     }
 
@@ -8957,6 +8986,15 @@ sleep 0.3
         assert_eq!(seen.lock().await.len(), 2);
 
         let args = serde_json::json!({"file_path":fixture.file,"hint_ref":two});
+        let mut relative = args.clone();
+        relative["file_path"] = serde_json::json!("a.rs");
+        let error = call("resolve_inlay_hint", relative).await.unwrap_err();
+        assert!(
+            error.to_string().contains("requires an absolute file_path"),
+            "{error}"
+        );
+        assert_eq!(seen.lock().await.len(), 2);
+
         let reply = call("resolve_inlay_hint", args.clone())
             .await
             .unwrap()
@@ -10886,18 +10924,24 @@ sleep 0.3
                 .await
                 .map(|_| ()),
             McpTool::GetInlayHints => server
-                .get_inlay_hints(Parameters(InlayHintsParams {
-                    include_targets: false,
-                    file_path: PathBuf::from(file_path.clone()),
-                    range: range(),
-                }))
+                .get_inlay_hints_in_workspace(
+                    InlayHintsParams {
+                        include_targets: false,
+                        file_path: PathBuf::from(file_path.clone()),
+                        range: range(),
+                    },
+                    None,
+                )
                 .await
                 .map(|_| ()),
             McpTool::ResolveInlayHint => server
-                .resolve_inlay_hint(Parameters(ResolveInlayHintParams {
-                    file_path: file.to_path_buf(),
-                    hint_ref: "unavailable".to_owned(),
-                }))
+                .resolve_inlay_hint_in_workspace(
+                    ResolveInlayHintParams {
+                        file_path: file.to_path_buf(),
+                        hint_ref: "unavailable".to_owned(),
+                    },
+                    None,
+                )
                 .await
                 .map(|_| ()),
             McpTool::GetToolSupport => server

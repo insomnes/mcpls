@@ -1,6 +1,7 @@
 //! Session-local selection references and MCP results for inlay hints.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::Arc;
 
 use rmcp::ErrorData as McpError;
@@ -67,7 +68,10 @@ impl ResolveInlayHintResult {
 
 pub(super) fn validate_resolve_arguments(arguments: &JsonObject) -> Result<(), McpError> {
     if arguments.len() != 2
-        || arguments.get("file_path").and_then(Value::as_str).is_none()
+        || !arguments
+            .get("file_path")
+            .and_then(Value::as_str)
+            .is_some_and(|file_path| Path::new(file_path).is_absolute())
         || !arguments
             .get("hint_ref")
             .and_then(Value::as_str)

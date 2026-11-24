@@ -698,7 +698,8 @@ impl LspClient {
     /// Send request and wait for response with timeout.
     ///
     /// Automatically retries up to 3 times when the server returns error code
-    /// -32802 (`ServerCancelled`, except file moves and selected completion resolve) or -32801 (`ContentModified`,
+    /// -32802 (`ServerCancelled`, except file moves, selected completion
+    /// resolve, and selected inlay hint resolve) or -32801 (`ContentModified`,
     /// only for methods in `CONTENT_MODIFIED_RETRY_METHODS`) -- gated by
     /// `data.retriggerRequest` when present -- using exponential backoff
     /// starting at 500 ms. Both codes share the same attempt budget: a

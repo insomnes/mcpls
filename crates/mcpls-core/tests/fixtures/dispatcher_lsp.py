@@ -69,6 +69,8 @@ while True:
             continue
         result = {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True,
                                    "workspaceSymbolProvider": True, "callHierarchyProvider": True, "typeHierarchyProvider": True}}
+        if (root / ".inlay-peer").exists():
+            result["capabilities"]["inlayHintProvider"] = {"resolveProvider": True}
         if symbol_file and (root / f".disable-symbols-{symbol_file.name}").exists():
             result["capabilities"].pop("workspaceSymbolProvider")
         if (root / ".publish-aliases").exists():
@@ -78,6 +80,17 @@ while True:
                 "identifier": "fixture", "interFileDependencies": True, "workspaceDiagnostics": True
             }
             result["capabilities"]["positionEncoding"] = "utf-8"
+    elif method in ("textDocument/inlayHint", "inlayHint/resolve") and (root / ".inlay-peer").exists():
+        peer = root / (root / ".inlay-peer").read_text().strip()
+        start = {"line": 0, "character": 0}
+        span = {"start": start, "end": {"line": 0, "character": 1}}
+        label = [
+            {"value": "local", "location": {"uri": (root / "file.py").as_uri(), "range": span}},
+            {"value": ": "},
+            {"value": "nested", "location": {"uri": peer.as_uri(), "range": span}},
+        ]
+        hint = {"position": start, "label": label, "kind": 1, "data": "inlay-fixture"}
+        result = [hint] if method == "textDocument/inlayHint" else hint
     elif method == "textDocument/definition" and (root / ".definition-target").exists():
         target = root / (root / ".definition-target").read_text().strip()
         result = [{"uri": target.as_uri(), "range": {"start": {"line": 1, "character": 13},

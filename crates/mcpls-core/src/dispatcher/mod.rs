@@ -218,7 +218,7 @@ pub struct Lease {
     pub(crate) resident: Arc<Resident>,
 }
 
-/// Read-only routing check for targets issued by an active call request.
+/// Read-only routing check for source targets from an active tool request.
 #[derive(Clone)]
 pub struct CallTargetWorkspace {
     dispatcher: Arc<Dispatcher>,

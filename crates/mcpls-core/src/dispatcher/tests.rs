@@ -1760,6 +1760,82 @@ async fn call_targets_stay_in_the_issuing_workspace(#[case] approved: bool) {
     task.await.unwrap();
 }
 
+/// Inline and deferred inlay locations only name files owned by the issuing
+/// workspace, even when a nested workspace contains valid source.
+#[rstest::rstest]
+#[case(false)]
+#[case(true)]
+#[tokio::test]
+async fn inlay_targets_stay_in_the_issuing_workspace(#[case] approved: bool) {
+    let mut fixture = Fixture::new(4);
+    let file = fixture.main.join("file.py");
+    let nested = fixture.main.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    assert!(
+        Command::new("git")
+            .arg("init")
+            .arg(&nested)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    std::fs::write(nested.join("file.py"), "x = 2\n").unwrap();
+    std::fs::write(fixture.main.join(".inlay-peer"), "nested/file.py").unwrap();
+    if approved {
+        fixture
+            .config
+            .dispatcher
+            .as_mut()
+            .unwrap()
+            .repositories
+            .push(crate::config::DispatcherEntry {
+                path: nested.clone(),
+                profile: fixture.profile.clone(),
+            });
+    }
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let listed = call(
+        &client,
+        "get_inlay_hints",
+        json!({
+            "file_path":file, "start_line":1,"start_character":1,
+            "end_line":1,"end_character":5,"include_targets":true
+        }),
+    )
+    .await
+    .unwrap();
+    let hint = &listed["hints"][0];
+    let expected = json!([
+        {"value":"local","location":{"file_path":file,"line":1,"character":1}},
+        {"value":": "},
+        {"value":"nested"}
+    ]);
+    assert_eq!(hint["label"], "local: nested");
+    assert_eq!(hint["label_parts"], expected);
+    let resolved = call(
+        &client,
+        "resolve_inlay_hint",
+        json!({"file_path":file,"hint_ref":hint["hint_ref"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved["status"], "resolved");
+    assert_eq!(resolved["hint"]["label"], "local: nested");
+    assert_eq!(resolved["hint"]["label_parts"], expected);
+    assert!(
+        fixture
+            .events()
+            .iter()
+            .all(|event| event["cwd"] != json!(nested)),
+        "checking a target must not start the peer runtime"
+    );
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
 /// Diagnostic resources accept an approved root alias and release its subscription pin.
 #[tokio::test]
 #[expect(

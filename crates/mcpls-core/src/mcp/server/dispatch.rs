@@ -674,8 +674,11 @@ impl McplsServer {
                 .ok_or_else(|| DispatchError::stale().wire())?;
             context.extensions.insert(authenticated);
         }
-        if matches!(name.as_str(), "get_incoming_calls" | "get_outgoing_calls")
-            && request
+        if name == "resolve_inlay_hint"
+            || matches!(
+                name.as_str(),
+                "get_incoming_calls" | "get_outgoing_calls" | "get_inlay_hints"
+            ) && request
                 .arguments
                 .as_ref()
                 .and_then(|args| args.get("include_targets"))

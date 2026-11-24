@@ -1,5 +1,8 @@
 //! List inlay hints and follow the original provider's label locations.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use lsp_types::{InlayHintProvider, Request};
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,6 +17,7 @@ use super::encoding_ctx::EncodingCtx;
 use super::navigation::ItemBudget;
 use super::routing::DisclosedCapability;
 use crate::bridge::{ClientPath, Indexed, PositionEncoding, WorkspacePath};
+use crate::dispatcher::CallTargetWorkspace;
 use crate::error::Result;
 use crate::util::json_len;
 
@@ -23,6 +27,7 @@ const MAX_PARTS_PER_HINT: usize = 256;
 const MAX_PARTS_PER_RESPONSE: usize = 2048;
 const MAX_LABEL_BYTES_PER_RESPONSE: usize = 512 * 1024;
 const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_WORKSPACE_CHECKS_PER_RESPONSE: usize = 32;
 
 // The wire representation retains provider extensions and explicit nulls for
 // resolve. Projection decodes locations separately so a malformed location
@@ -83,19 +88,39 @@ impl HintDisplay {
     }
 }
 
-struct LabelBudget {
+struct LabelBudget<'a> {
     parts: usize,
     label_bytes: usize,
     source_bytes: u64,
+    workspace: Option<&'a CallTargetWorkspace>,
+    workspace_checks: HashMap<PathBuf, bool>,
 }
 
-impl Default for LabelBudget {
-    fn default() -> Self {
+impl<'a> LabelBudget<'a> {
+    fn new(workspace: Option<&'a CallTargetWorkspace>) -> Self {
         Self {
             parts: MAX_PARTS_PER_RESPONSE,
             label_bytes: MAX_LABEL_BYTES_PER_RESPONSE,
             source_bytes: MAX_SOURCE_BYTES,
+            workspace,
+            workspace_checks: HashMap::new(),
         }
+    }
+
+    async fn admits(&mut self, path: &WorkspacePath) -> bool {
+        let Some(workspace) = self.workspace else {
+            return true;
+        };
+        let path = path.as_path();
+        if let Some(&admitted) = self.workspace_checks.get(path) {
+            return admitted;
+        }
+        if self.workspace_checks.len() >= MAX_WORKSPACE_CHECKS_PER_RESPONSE {
+            return false;
+        }
+        let admitted = workspace.admits(path).await;
+        self.workspace_checks.insert(path.to_path_buf(), admitted);
+        admitted
     }
 }
 
@@ -122,7 +147,7 @@ impl Translator {
         file_path: ClientPath,
         range: PositionRange,
     ) -> Result<Indexed<InlayHintsResult>> {
-        let (result, _) = self.list_inlay_hints(file_path, range, false).await?;
+        let (result, _) = self.list_inlay_hints(file_path, range, false, None).await?;
         Ok(result)
     }
 
@@ -131,6 +156,7 @@ impl Translator {
         file_path: ClientPath,
         range: PositionRange,
         include_targets: bool,
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<(Indexed<InlayHintsResult>, Option<InlayHintSelections>)> {
         let doc = self
             .prepare_disclosed_document(
@@ -146,7 +172,7 @@ impl Translator {
         let indexed = doc.request::<RawInlayHintRequest>(params).await?;
 
         let mut budget = ItemBudget::new();
-        let mut labels = LabelBudget::default();
+        let mut labels = LabelBudget::new(workspace);
         let mut selections = Vec::new();
         let items = budget.admit(indexed.result.unwrap_or_default());
         let mut hints = Vec::with_capacity(items.len());
@@ -192,6 +218,7 @@ impl Translator {
         path: &WorkspacePath,
         origin: &SelectionOrigin,
         item: &[u8],
+        workspace: Option<&CallTargetWorkspace>,
     ) -> Result<InlayHintResolution> {
         let Some((client, supported)) = self.selection_connection(origin, supports_resolve) else {
             return Ok(InlayHintResolution::Stale);
@@ -222,7 +249,11 @@ impl Translator {
             )
             .await?;
         hint.label_parts = self
-            .project_inlay_label(resolved.label, ctx.encoding, &mut LabelBudget::default())
+            .project_inlay_label(
+                resolved.label,
+                ctx.encoding,
+                &mut LabelBudget::new(workspace),
+            )
             .await;
         if self
             .selection_connection(origin, supports_resolve)
@@ -237,7 +268,7 @@ impl Translator {
         &self,
         label: HintLabel,
         encoding: PositionEncoding,
-        budget: &mut LabelBudget,
+        budget: &mut LabelBudget<'_>,
     ) -> Option<Vec<InlayHintLabelPart>> {
         let parts = match label {
             HintLabel::String(value) => vec![WireLabelPart {
@@ -261,8 +292,7 @@ impl Translator {
         for part in parts {
             let location = match part.location {
                 Some(raw) if budget.source_bytes != 0 => {
-                    self.inlay_location(&raw, encoding, &mut budget.source_bytes)
-                        .await
+                    self.inlay_location(&raw, encoding, budget).await
                 }
                 _ => None,
             };
@@ -278,13 +308,16 @@ impl Translator {
         &self,
         raw: &Value,
         encoding: PositionEncoding,
-        source_bytes: &mut u64,
+        budget: &mut LabelBudget<'_>,
     ) -> Option<InlayHintLocation> {
         let uri = lsp_types::Uri::deserialize(raw.get("uri")?).ok()?;
         let start = lsp_types::Position::deserialize(raw.pointer("/range/start")?).ok()?;
         let path = self.workspace_location_path(&uri).await?;
+        if !budget.admits(&path).await {
+            return None;
+        }
         let start = self
-            .exact_source_position(&path, encoding, start, source_bytes)
+            .exact_source_position(&path, encoding, start, &mut budget.source_bytes)
             .await?;
         Some(InlayHintLocation {
             file_path: path.as_path().to_str()?.to_owned(),
