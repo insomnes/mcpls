@@ -1,7 +1,5 @@
 //! Bounded navigation details from the retained provider diagnostics.
 
-use std::collections::HashMap;
-
 use lsp_types::{Diagnostic, Position as LspPosition};
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -9,8 +7,7 @@ use serde::Serialize;
 use super::Translator;
 use crate::bridge::encoding::ServerColumn;
 use crate::bridge::{MAX_POSITION_VALUE, Position, PositionEncoding, Utf16Column, WorkspacePath};
-use crate::config::ServerId;
-use crate::util::{json_len, lock_std};
+use crate::util::json_len;
 
 const MAX_ENTRIES_PER_DOCUMENT: usize = 128;
 const MAX_ENTRIES_PER_DIAGNOSTIC: usize = 32;
@@ -74,19 +71,8 @@ impl Translator {
     pub(super) async fn related_diagnostics(
         &self,
         diagnostics: &[Diagnostic],
-        owners: &[ServerId],
+        encodings: &[Option<PositionEncoding>],
     ) -> Vec<Option<RelatedDiagnostics>> {
-        let encodings = {
-            let servers = lock_std(&self.servers);
-            let mut encodings = HashMap::new();
-            for owner in owners {
-                encodings.entry(owner).or_insert_with(|| {
-                    let server = servers.server(owner)?;
-                    PositionEncoding::from_lsp(server.position_encoding().as_str())
-                });
-            }
-            encodings
-        };
         let mut output = Vec::new();
         let mut entries_left = MAX_ENTRIES_PER_DOCUMENT;
         let mut source_bytes = MAX_SOURCE_BYTES;
@@ -96,9 +82,7 @@ impl Translator {
                 output.push(None);
                 continue;
             };
-            let encoding = owners
-                .get(index)
-                .and_then(|owner| encodings.get(owner).copied().flatten());
+            let encoding = encodings.get(index).copied().flatten();
             let budget = output_bytes.min(MAX_RELATED_BYTES_PER_DIAGNOSTIC);
             let inspected = entries
                 .len()

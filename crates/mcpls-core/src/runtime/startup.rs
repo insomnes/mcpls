@@ -315,7 +315,7 @@ impl StartupSettler<'_> {
             return;
         }
         let SpawnedServer { server, lanes } = spawned;
-        let pinned_tsserver = server.init_config().pinned_tsserver();
+        let receivers = NotificationReceivers::new(lanes, &server);
         let policy = server.init_config().server_config().indexing;
         let config_id = server.init_config().server_config().id();
         self.notification_cache
@@ -341,7 +341,7 @@ impl StartupSettler<'_> {
         self.recompute_roles().await;
         let pump = self.pumps.spawn(supervised_pump(
             id.clone(),
-            NotificationReceivers::new(lanes, pinned_tsserver),
+            receivers,
             self.cancel.clone(),
             role_rx,
             self.pump_shared.clone(),

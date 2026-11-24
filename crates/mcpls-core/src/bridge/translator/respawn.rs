@@ -346,13 +346,12 @@ impl Translator {
             RespawnConfig::Vetted(vetted) => vetted,
         };
         let language_id = config.server_config().language_id.clone();
-        let pinned_tsserver = config.pinned_tsserver();
 
         let SpawnedServer {
             server: new_server,
             lanes,
         } = LspServer::spawn(config.into_inner()).await?;
-        let receivers = NotificationReceivers::new(lanes, pinned_tsserver);
+        let receivers = NotificationReceivers::new(lanes, &new_server);
 
         // The last await before the commit: a drop up to here kills the new
         // child and changes nothing but the backoff, so a half-done respawn
@@ -493,6 +492,7 @@ impl Translator {
             notifications,
             mut lifecycle,
             pinned_tsserver,
+            position_encoding: _,
         } = receivers;
         // Dropping the mailbox reader makes the writer stop buffering; only the
         // log/showMessage channel needs draining.

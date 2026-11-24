@@ -11,8 +11,8 @@ use tracing::{debug, error};
 
 use crate::bridge::resources::{DiagnosticsResourceUri, PublishedDiagnosticsUri};
 use crate::bridge::{
-    self, DiagnosticsRole, IndexingReset, NotificationCache, Publication, PublicationKind,
-    PublishedPathResolver, PushWrite, WorkspaceRoots,
+    self, DiagnosticsRole, IndexingReset, NotificationCache, PositionEncoding, Publication,
+    PublicationKind, PublishedPathResolver, PushWrite, WorkspaceRoots,
 };
 use crate::config::ServerId;
 use crate::lsp::{
@@ -166,10 +166,36 @@ struct Pump {
     cancel: CancellationToken,
     role_rx: watch::Receiver<DiagnosticsRole>,
     pinned_tsserver: Option<PathBuf>,
+    position_encoding: Option<PositionEncoding>,
     notification_cache: Arc<Mutex<NotificationCache>>,
     subs: SubscriptionRegistry,
     workspace_roots: WorkspaceRoots,
     resolver: PublishedPathResolver,
+}
+
+/// Runs a pump for a synthetic notification source.
+#[cfg(test)]
+pub async fn diagnostics_pump(
+    server_id: ServerId,
+    inbox: impl Into<NotificationInbox>,
+    lifecycle_rx: mpsc::Receiver<LspNotification>,
+    cancel: CancellationToken,
+    role_rx: watch::Receiver<DiagnosticsRole>,
+    pinned_tsserver: Option<PathBuf>,
+    shared: PumpShared,
+) {
+    diagnostics_pump_with_resolver(
+        server_id,
+        inbox,
+        lifecycle_rx,
+        cancel,
+        role_rx,
+        pinned_tsserver,
+        shared,
+        PublishedPathResolver::new(),
+        None,
+    )
+    .await;
 }
 
 /// Background task that drains LSP notifications, writes them to the cache,
@@ -208,30 +234,8 @@ struct Pump {
 /// pump is never blocked by tool-call activity: a `publishDiagnostics`
 /// notification arriving mid-request waits in the mailbox and is cached as
 /// soon as the pump runs, instead of being lost.
-pub async fn diagnostics_pump(
-    server_id: ServerId,
-    inbox: impl Into<NotificationInbox>,
-    lifecycle_rx: mpsc::Receiver<LspNotification>,
-    cancel: CancellationToken,
-    role_rx: watch::Receiver<DiagnosticsRole>,
-    pinned_tsserver: Option<PathBuf>,
-    shared: PumpShared,
-) {
-    diagnostics_pump_with_resolver(
-        server_id,
-        inbox,
-        lifecycle_rx,
-        cancel,
-        role_rx,
-        pinned_tsserver,
-        shared,
-        PublishedPathResolver::new(),
-    )
-    .await;
-}
-
-/// [`diagnostics_pump`] over a caller-supplied path resolver, so tests can
-/// inject a slow or hanging canonicalizer.
+///
+/// Tests can supply a slow or hanging path resolver.
 #[expect(
     clippy::too_many_arguments,
     reason = "internal test seam; each parameter is a distinct per-server input"
@@ -245,6 +249,7 @@ async fn diagnostics_pump_with_resolver(
     pinned_tsserver: Option<PathBuf>,
     shared: PumpShared,
     resolver: PublishedPathResolver,
+    position_encoding: Option<PositionEncoding>,
 ) {
     let NotificationInbox {
         messages,
@@ -261,6 +266,7 @@ async fn diagnostics_pump_with_resolver(
         cancel,
         role_rx,
         pinned_tsserver,
+        position_encoding,
         notification_cache,
         subs,
         workspace_roots,
@@ -439,6 +445,7 @@ impl Pump {
                 role,
                 &self.notification_cache,
                 &self.subs,
+                self.position_encoding,
             )
             .await;
         }
@@ -536,6 +543,7 @@ async fn apply_publish(
     role: DiagnosticsRole,
     notification_cache: &Mutex<NotificationCache>,
     subs: &SubscriptionRegistry,
+    position_encoding: Option<PositionEncoding>,
 ) {
     // Only the server the router resolves `Diagnostics` to for this
     // notification's language caches (and notifies subscribers of) it
@@ -543,7 +551,7 @@ async fn apply_publish(
     if !role.caches() {
         return;
     }
-    let (uri, version, diagnostics) = publish.into_parts();
+    let (uri, version, mut diagnostics) = publish.into_parts();
     let Some(published) = published else {
         debug!(
             uri = %uri.uri().as_ref(),
@@ -551,6 +559,7 @@ async fn apply_publish(
         );
         return;
     };
+    diagnostics.evidence.position_encoding = position_encoding;
     let write = notification_cache.lock().await.write_published_diagnostics(
         server_id,
         &published,
@@ -619,7 +628,7 @@ pub async fn supervised_pump(
     shared: PumpShared,
 ) {
     let cache = Arc::clone(&shared.notification_cache);
-    let pump = diagnostics_pump(
+    let pump = diagnostics_pump_with_resolver(
         server_id.clone(),
         receivers.notifications,
         receivers.lifecycle,
@@ -627,6 +636,8 @@ pub async fn supervised_pump(
         role_rx,
         receivers.pinned_tsserver,
         shared,
+        PublishedPathResolver::new(),
+        receivers.position_encoding,
     );
     contain_pump_panic(pump, &server_id, &cache).await;
 }
@@ -1861,6 +1872,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::with_canonicalizer(failing),
+            None,
         ));
         let uri = bridge::path_to_uri(&root.join("a.rs")).unwrap();
         tx.send(LspNotification::publish_for_test(
@@ -1913,6 +1925,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::with_canonicalizer(slow),
+            None,
         ));
         tx.send(LspNotification::publish_for_test(
             PublishDiagnosticsParams {
@@ -1979,6 +1992,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::with_canonicalizer(slow),
+            None,
         ));
         tx.send(LspNotification::publish_for_test(
             PublishDiagnosticsParams {
@@ -2073,6 +2087,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::with_canonicalizer(slow),
+            None,
         ));
         let uri = bridge::path_to_uri(&root.join("a.rs")).unwrap();
         let error = lsp_types::Diagnostic {
@@ -2133,6 +2148,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::new(),
+            None,
         ));
         for kind in [lsp_types::MessageType::Log, lsp_types::MessageType::Debug] {
             tx.send(LspNotification::LogMessage(lsp_types::LogMessageParams {
@@ -2196,6 +2212,7 @@ mod pump_tests {
                 workspace_roots: WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             },
             PublishedPathResolver::with_canonicalizer(hung),
+            None,
         ));
         tx.send(LspNotification::publish_for_test(
             PublishDiagnosticsParams {
@@ -2974,6 +2991,7 @@ mod burst_tests {
                 WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             ),
             PublishedPathResolver::with_canonicalizer(failing),
+            None,
         ));
         tokio::time::timeout(Duration::from_mins(1), pump)
             .await
@@ -3103,6 +3121,7 @@ mod burst_tests {
                 WorkspaceRoots::from_paths(std::slice::from_ref(&root)).unwrap(),
             ),
             PublishedPathResolver::with_canonicalizer(slow),
+            None,
         ));
         tokio::time::timeout(Duration::from_secs(30), entered.recv())
             .await

@@ -185,7 +185,7 @@ pub(super) struct PullRound {
     probe_failure: Option<Error>,
     /// The file's merged view with the report in it.
     pub(crate) merged: Option<DiagnosticInfo>,
-    related_owners: Vec<ServerId>,
+    related_encodings: Vec<Option<PositionEncoding>>,
     pub(crate) availability: DiagnosticsAvailability,
 }
 
@@ -424,7 +424,7 @@ impl Translator {
             origin,
             failure,
             merged: diag_info,
-            related_owners,
+            related_encodings,
             availability,
             ..
         } = self
@@ -453,7 +453,7 @@ impl Translator {
             .await;
         let related = match (&diag_info, view) {
             (Some(info), DiagnosticsView::WithRelated) => {
-                self.related_diagnostics(&info.diagnostics, &related_owners)
+                self.related_diagnostics(&info.diagnostics, &related_encodings)
                     .await
             }
             _ => Vec::new(),
@@ -579,10 +579,10 @@ impl Translator {
         };
         // Resource notifications retain the standalone normalized order.
         let notification_merged = (bundle && wiring.is_some()).then(|| sources.clone().merge());
-        let mut related_owners = Vec::new();
+        let mut related_encodings = Vec::new();
         let merged = sources.merge_for_context(
             bundle,
-            matches!(view, DiagnosticsView::WithRelated).then_some(&mut related_owners),
+            matches!(view, DiagnosticsView::WithRelated).then_some(&mut related_encodings),
         );
         let continuity = pull_kind != "unchanged"
             || merged
@@ -623,7 +623,7 @@ impl Translator {
             failure,
             probe_failure,
             merged,
-            related_owners,
+            related_encodings,
             availability,
         }
     }
@@ -638,6 +638,10 @@ impl Translator {
             return PullAttempt::PushOnly;
         }
         let (server_id, client, uri) = (doc.server_id(), doc.client(), doc.uri());
+        let position_encoding = lock_std(&self.servers)
+            .server(server_id)
+            .filter(|server| server.client().connection_id() == client.connection_id())
+            .and_then(|server| PositionEncoding::from_lsp(server.position_encoding().as_str()));
         let sent_with = if support == PullSupport::Probing {
             self.pull_probe_of(server_id)
         } else {
@@ -658,6 +662,7 @@ impl Translator {
                             redactions.redact_diagnostic(d);
                         }
                         let mut bounded = BoundedDiagnostics::new(uri, items);
+                        bounded.evidence.position_encoding = position_encoding;
                         bounded.evidence.result_id = result_id.and_then(|mut id| {
                             let original = id.clone();
                             redactions.redact_in_place(&mut id);
@@ -770,7 +775,7 @@ impl Translator {
         let unstored = |cache: &NotificationCache, items, version| PullSettlement {
             sources: cache
                 .diagnostic_sources(uri)
-                .with_pulled(server_id, uri, version, items),
+                .with_pulled(uri, version, items),
             storage: PullStorage::NotStored,
             evicted: Vec::new(),
             availability: DiagnosticsAvailability::Published,

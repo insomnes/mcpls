@@ -14,7 +14,8 @@ use tracing::{debug, warn};
 use crate::bridge::indexing::{IndexingPolicy, IndexingReset, IndexingState, IndexingTracker};
 use crate::bridge::resources::{CanonicalForm, DiagnosticsResourceUri, PublishedDiagnosticsUri};
 use crate::bridge::{
-    DiagnosticsAvailability, DocumentTracker, DocumentVersion, Opening, uri_to_path,
+    DiagnosticsAvailability, DocumentTracker, DocumentVersion, Opening, PositionEncoding,
+    uri_to_path,
 };
 use crate::config::{BoundedText, ServerId};
 use crate::util::{WarnLimiter, truncate_string};
@@ -785,6 +786,8 @@ pub(crate) struct DiagnosticEvidence {
     pub(crate) omitted: Option<usize>,
     pub(crate) origins: Vec<&'static str>,
     pub(crate) report_version: Option<DocumentVersion>,
+    /// Encoding negotiated by the connection that produced this report.
+    pub(crate) position_encoding: Option<PositionEncoding>,
 }
 
 /// How an entry of a [`DiagnosticSources`] snapshot arrived.
@@ -815,7 +818,6 @@ impl From<&Origin> for SourceOrigin {
 #[derive(Debug, Clone)]
 struct SourceEntry {
     info: DiagnosticInfo,
-    owner: ServerId,
     origin: SourceOrigin,
     freshness: Freshness,
 }
@@ -840,7 +842,6 @@ impl DiagnosticSources {
     /// report that was answered but not stored.
     pub(crate) fn with_pulled(
         mut self,
-        server: &ServerId,
         file: &Uri,
         version: Option<DocumentVersion>,
         diagnostics: BoundedDiagnostics,
@@ -854,7 +855,6 @@ impl DiagnosticSources {
                 version,
                 diagnostics: diagnostics.into_vec(),
             },
-            owner: server.clone(),
             origin: SourceOrigin::Pulled,
             freshness: Freshness::Current,
         });
@@ -949,11 +949,11 @@ impl DiagnosticSources {
     }
 
     /// Preserve source order for a context bundle; standalone diagnostics keep range order.
-    /// When requested, record each retained diagnostic's producer in that order.
+    /// When requested, record each retained diagnostic's position encoding in that order.
     pub(crate) fn merge_for_context(
         self,
         bundle: bool,
-        mut owners: Option<&mut Vec<ServerId>>,
+        mut encodings: Option<&mut Vec<Option<PositionEncoding>>>,
     ) -> Option<DiagnosticInfo> {
         let mut evidence = self.evidence();
         let Self {
@@ -963,8 +963,11 @@ impl DiagnosticSources {
         if entries.len() <= 1 && !has_pulled {
             return entries.into_iter().next().map(|entry| {
                 let mut info = entry.info;
-                if let Some(owners) = owners {
-                    owners.extend(std::iter::repeat_n(entry.owner, info.diagnostics.len()));
+                if let Some(encodings) = encodings {
+                    encodings.extend(std::iter::repeat_n(
+                        info.evidence.position_encoding,
+                        info.diagnostics.len(),
+                    ));
                 }
                 info.evidence = evidence;
                 info
@@ -990,9 +993,9 @@ impl DiagnosticSources {
         let pulled: Vec<LspDiagnostic> = pulled
             .into_iter()
             .flat_map(|entry| {
-                if let Some(owners) = owners.as_mut() {
-                    owners.extend(std::iter::repeat_n(
-                        entry.owner,
+                if let Some(encodings) = encodings.as_mut() {
+                    encodings.extend(std::iter::repeat_n(
+                        entry.info.evidence.position_encoding,
                         entry.info.diagnostics.len(),
                     ));
                 }
@@ -1003,20 +1006,18 @@ impl DiagnosticSources {
         let mut seen: HashSet<Vec<u8>> = HashSet::new();
         let mut kept_pushed = Vec::new();
         for SourceEntry {
-            info,
-            owner,
-            freshness,
-            ..
+            info, freshness, ..
         } in pushed
         {
+            let encoding = info.evidence.position_encoding;
             for (position, diagnostic) in info.diagnostics.into_iter().enumerate() {
                 if freshness.excludes(position) || index.contains_same_problem(&diagnostic) {
                     continue;
                 }
                 // Keep the diagnostic if serialization fails.
                 if serde_json::to_vec(&diagnostic).map_or(true, |bytes| seen.insert(bytes)) {
-                    if let Some(owners) = owners.as_mut() {
-                        owners.push(owner.clone());
+                    if let Some(encodings) = encodings.as_mut() {
+                        encodings.push(encoding);
                     }
                     kept_pushed.push(diagnostic);
                 }
@@ -1026,15 +1027,15 @@ impl DiagnosticSources {
         let mut merged = pulled;
         merged.extend(kept_pushed);
         if !bundle {
-            sort_diagnostic_sources(&mut merged, owners.as_deref_mut());
+            sort_diagnostic_sources(&mut merged, encodings.as_deref_mut());
         }
         let before_cap = merged.clone();
         cap_diagnostics_entry_size(&requested, &mut merged);
         if before_cap != merged {
             // Capping may reorder or remove diagnostics. Discard the parallel
-            // producer list when its alignment is no longer known.
-            if let Some(owners) = owners {
-                owners.clear();
+            // encoding list when its alignment is no longer known.
+            if let Some(encodings) = encodings {
+                encodings.clear();
             }
             evidence.truncated = true;
             evidence.omitted = None;
@@ -1051,17 +1052,17 @@ impl DiagnosticSources {
 
 fn sort_diagnostic_sources(
     diagnostics: &mut Vec<LspDiagnostic>,
-    owners: Option<&mut Vec<ServerId>>,
+    encodings: Option<&mut Vec<Option<PositionEncoding>>>,
 ) {
     let range_key =
         |diagnostic: &LspDiagnostic| (point(diagnostic.range.start), point(diagnostic.range.end));
-    if let Some(owners) = owners {
+    if let Some(encodings) = encodings {
         let mut items: Vec<_> = std::mem::take(diagnostics)
             .into_iter()
-            .zip(std::mem::take(owners))
+            .zip(std::mem::take(encodings))
             .collect();
         items.sort_by_key(|(diagnostic, _)| range_key(diagnostic));
-        (*diagnostics, *owners) = items.into_iter().unzip();
+        (*diagnostics, *encodings) = items.into_iter().unzip();
     } else {
         diagnostics.sort_by_key(range_key);
     }
@@ -2456,7 +2457,6 @@ impl NotificationCache {
                 let entry = self.entries.get(&source)?;
                 Some(SourceEntry {
                     info: entry.info(),
-                    owner: entry.owner.clone(),
                     origin: SourceOrigin::from(&entry.origin),
                     freshness: self.push_freshness(&key, uri, entry),
                 })

@@ -370,14 +370,13 @@ pub struct NotificationReceivers {
     /// The `tsserver` path mcpls pinned for this server, so the lifecycle lane
     /// can warn when the server reports it did not take effect.
     pub(crate) pinned_tsserver: Option<std::path::PathBuf>,
+    /// Encoding negotiated by the process that owns these lanes.
+    pub(crate) position_encoding: Option<crate::bridge::PositionEncoding>,
 }
 
 impl NotificationReceivers {
     /// The receivers a pump drains for a spawned server's `lanes`.
-    pub(crate) fn new(
-        lanes: crate::lsp::ServerLanes,
-        pinned_tsserver: Option<std::path::PathBuf>,
-    ) -> Self {
+    pub(crate) fn new(lanes: crate::lsp::ServerLanes, server: &crate::lsp::LspServer) -> Self {
         let crate::lsp::ServerLanes {
             notifications,
             lifecycle,
@@ -385,7 +384,10 @@ impl NotificationReceivers {
         Self {
             notifications,
             lifecycle,
-            pinned_tsserver,
+            pinned_tsserver: server.init_config().pinned_tsserver(),
+            position_encoding: crate::bridge::PositionEncoding::from_lsp(
+                server.position_encoding().as_str(),
+            ),
         }
     }
 }
@@ -1199,7 +1201,7 @@ mod tests {
                 crate::lsp::LspServer::spawn(stub_server_config("rust", script))
                     .await
                     .unwrap();
-            let receivers = NotificationReceivers::new(lanes, None);
+            let receivers = NotificationReceivers::new(lanes, &server);
             translator.register_server_complete(server);
 
             let wiring = PumpWiring::new(
@@ -1907,7 +1909,7 @@ mod tests {
                     crate::lsp::LspServer::spawn(stub_server_config(&name, &script))
                         .await
                         .unwrap();
-                let receivers = NotificationReceivers::new(lanes, None);
+                let receivers = NotificationReceivers::new(lanes, &server);
                 translator.register_server_complete(server);
                 let id = ServerId::new(name.as_str()).unwrap();
                 let pump = wiring.spawn_pump(id.clone(), receivers, DiagnosticsRole::Secondary);
