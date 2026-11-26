@@ -34,6 +34,11 @@ metadata:
 | Where does this use point lead? | `get_definition` for locations, or context with `resolve:"definition"` for selected definition context. |
 | Where are a few exact occurrences? | `get_references` in default `locations` mode; no preliminary files query. |
 | Which file should I inspect next? | References with `mode:"files"` to compare reported counts per file. |
+| Where is this trait or interface method implemented? | `go_to_implementation` at its declaration. |
+| Where is this variable’s type defined? | `go_to_type_definition` at the variable’s use. Use `get_hover` to read the type name. |
+| What is the call chain two levels deep? | `get_call_graph` with the desired `direction` and `depth:2`. |
+| Which parameter corresponds to this position in a call? | `get_signature_help` inside the argument list. |
+| Is there a quick fix for this diagnostic? | `get_code_actions` on the diagnostic range with `kind_filter:"quickfix"`. Review the proposal before applying it. |
 
 See [navigation details](#choose-a-navigation-request) for input examples and
 [Tools Overview](https://github.com/insomnes/mcpls/blob/local-patches-0.10/book/src/tools/overview.md)
@@ -45,10 +50,11 @@ Use MCP `tools/list` on the connected instance to get the exact names for its
 mode and profile. With `[mcp].tool_prefix` set, use the returned names, such as
 `billing_get_hover`.
 
-The default `[mcp].tool_profile = "agent"` includes the tools in the table.
+The table shows focused examples for the default `[mcp].tool_profile = "agent"`.
 Set `tool_profile = "full"` to add `get_folding_ranges`, `get_selection_ranges`,
 and standalone `prepare_type_hierarchy`. Only dispatcher mode exposes
-`get_workspace_status`, in both profiles.
+`get_workspace_status`, in both profiles. A stateful HTTP dispatcher configured
+for Git snapshots also exposes `open_snapshot` and `close_snapshot`.
 
 A listed tool can lack support from the selected language server. Use
 `get_tool_support` for provider capability information.

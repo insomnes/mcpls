@@ -165,13 +165,6 @@ macro_rules! indexing_note {
     };
 }
 
-/// Tool-description sentences for the diagnostics tools that report `availability`.
-macro_rules! availability_note {
-    () => {
-        "`availability`: `published` (an empty list means clean), `pending` (nothing published yet) or `evicted` (a publish was dropped); an empty list next to `pending` or `evicted` is not clean."
-    };
-}
-
 /// Tool-description sentence for the tools whose results flag `out_of_workspace`.
 macro_rules! out_of_workspace_note {
     () => {
@@ -868,7 +861,7 @@ impl McplsServer {
             // fields while avoiding repeated routing prose in each tool.
             if name == "get_tool_support" {
                 route.attr.description = Some(Cow::Borrowed(
-                    "With no selector, report configured support without startup. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list provider languages. Both selectors must select the same workspace.",
+                    "Check available tools for a selected language or workspace. Use an absolute file_path to select its language, or workspace_path for all workspace languages. Both must select the same workspace. With no selector, report configured support without startup. Workspace coverage retains its aggregate. Workspace diagnostics routes list provider languages.",
                 ));
             }
             if name == "get_workspace_status" {
@@ -1352,7 +1345,7 @@ impl McplsServer {
 
     /// Collect bounded context for one primary-file symbol.
     #[tool(
-        description = "Bounded source and semantic sections for one symbol. Use position (1-based UTF-16) or symbol_name. Default: source and hover. Optional call_path_filter applies only to outgoing_calls; empty/null is inactive. resolve:direct (default) uses the query; definition follows one reliable in-workspace definition and adds query/resolution. Requested sections have independent status and optional reason/data. Freshness is unknown; collection is non-atomic.",
+        description = "Read a symbol’s source and type in one request. Use position (1-based UTF-16) or symbol_name. Default sections are source and hover. call_path_filter applies only to outgoing_calls. resolve:direct uses the query. resolve:definition follows one reliable in-workspace definition and adds query/resolution. Check each section’s status. Freshness is unknown and collection is non-atomic.",
         title = "Symbol Context"
     )]
     async fn get_symbol_context(
@@ -1380,7 +1373,7 @@ impl McplsServer {
 
     /// Get the definition location of a symbol.
     #[tool(
-        description = concat!("Definition locations. Address by absolute file_path with 1-based UTF-16 coordinates, symbol_name or portable target. include_targets:true returns reusable targets. ", location_source_note!()),
+        description = concat!("Go from a use to the symbol’s definition. Use absolute file_path with 1-based UTF-16 coordinates, symbol_name, or a portable target. include_targets:true returns reusable targets. ", location_source_note!()),
         title = "Go to Definition"
     )]
     async fn get_definition(
@@ -1437,7 +1430,7 @@ impl McplsServer {
 
     /// Find all references to a symbol.
     #[tool(
-        description = "References in server order with duplicates. Files mode groups exact URIs and retains first examples within 64 KiB. Reuse the group file_path as path_filter. include_targets adds portable location targets. context:symbol_source adds bodies to source and requires locations mode. broader_context adds excerpts. include_source adds excerpts under source, or broader_context when combined with symbol_source. truncated marks omitted results or incomplete counts. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
         title = "Find References"
     )]
     async fn get_references(
@@ -1495,7 +1488,7 @@ impl McplsServer {
 
     /// Get diagnostics for a file.
     #[tool(
-        description = concat!("Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered report/error; 4 concurrent, 100 diagnostics/file, 256 total, 8 KiB/diagnostic, 128 KiB/result. include_related adds provider messages and usable 1-based UTF-16 locations. context: enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. Empty results mean clean only when published and neither indexing nor truncated. push_notifications_degraded indicates lost push diagnostics after a restart. ", positions_note_response!()),
+        description = concat!("Check diagnostics for known files. Use file_path or file_paths (1..32, same workspace). Batch returns ordered reports or errors and caps diagnostics per file and overall. include_related adds provider messages and usable 1-based UTF-16 locations. context:enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. An empty report means clean only when published, untruncated and outside indexing. push_notifications_degraded indicates lost push diagnostics after restart. ", positions_note_response!()),
         title = "Diagnostics"
     )]
     async fn get_diagnostics(
@@ -1578,7 +1571,7 @@ impl McplsServer {
 
     /// Pull diagnostics for one workspace provider.
     #[tool(
-        description = "Pull fresh diagnostics from one server. Dispatcher requires workspace_path. directory_path filters before output limits. Ranges are zero-based.",
+        description = "Request a workspace diagnostic report from one configured provider, including unopened files. Dispatcher requires workspace_path. directory_path filters before output limits. Check status and truncated before interpreting an empty report. Ranges are zero-based and use the reported position_encoding.",
         title = "Workspace Diagnostics"
     )]
     async fn get_workspace_diagnostics(
@@ -1637,7 +1630,7 @@ impl McplsServer {
 
     /// Capture or compare a bounded caller-held diagnostic observation.
     #[tool(
-        description = "Capture or compare exact diagnostic occurrences for one file. Reuse the returned baseline verbatim. mode:refresh synchronizes and pulls; cached observes resident cache only. Resolved indices mean absent from a complete comparable report, never proof of a source fix. Incomplete evidence retains matches and uncertain_removed. Baselines expire on runtime/server identity changes. Source freshness is always unknown.",
+        description = "Compare one file’s diagnostics with a saved baseline, or capture a baseline for later comparison. Reuse the returned baseline verbatim. mode:refresh synchronizes and pulls; cached reads resident data. Resolved indices mark absence from a complete comparable report. Source freshness is unknown, so verify fixes in the source. Incomplete evidence retains matches and uncertain_removed. Baselines expire when the runtime or server identity changes.",
         title = "Diagnostics Delta"
     )]
     async fn diagnostics_delta(
@@ -1659,7 +1652,7 @@ impl McplsServer {
     // read-only: returns a proposed WorkspaceEdit, does not apply it -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose a workspace rename by position or symbol_name. Resolve once; ambiguous names return candidates. Prepare on the rename server when supported. status:proposed has position,preparation,changes; not_renameable has no edits or preview. Preparation rejection stops rename; operational errors remain errors. Empty edits remain proposed. Nonempty dropped means incomplete: do not apply. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+        description = "Propose a workspace rename by position or symbol_name. Ambiguous names return candidates. Prepare on the rename server when supported. status:proposed includes position, preparation and changes (possibly empty). not_renameable contains no edits. full:true includes exact normalized edits. Reject nonempty dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Rename Symbol"
     )]
     async fn rename_symbol(
@@ -1720,7 +1713,7 @@ impl McplsServer {
 
     /// Get code completion suggestions.
     #[tool(
-        description = "Discover API candidates ranked by typed-prefix match and sortText at 1-based UTF-16 positions. limit is 1..100 (default 20). include_documentation and include_completion_refs default false. Use a completion_ref with resolve_completion in the same session. trigger is 1..8 bytes or null. Display caps after redaction: 512/2048/4096 UTF-8 bytes for label/detail/documentation. The ranked prefix fits 65536 compact JSON bytes. omitted_count/truncated/truncated_fields report local limits. provider_is_incomplete preserves bool|null. positions_degraded:request means an unreliable target. No edits.",
+        description = "Find API members or other completion candidates at the cursor (1-based UTF-16). Ranked by typed-prefix match and sortText. limit is 1..100 (default 20). include_documentation and include_completion_refs default false. Use completion_ref with resolve_completion in the same session. trigger is 1..8 bytes or null. omitted_count/truncated/truncated_fields report local limits. provider_is_incomplete preserves bool|null. positions_degraded:request means an unreliable target. Returns candidates only.",
         title = "Completions"
     )]
     async fn get_completions(
@@ -1836,7 +1829,7 @@ impl McplsServer {
 
     /// Get all symbols in a document.
     #[tool(
-        description = concat!("Symbols in a file. Returns hierarchical outline with functions, classes, structs, and locations. ", positions_note_response!()),
+        description = concat!("Get symbols in one file with full ranges and the available hierarchy. Providers without hierarchical symbols return a flat list. ", positions_note_response!()),
         title = "Document Symbols"
     )]
     async fn get_document_symbols(
@@ -1854,7 +1847,7 @@ impl McplsServer {
 
     /// Return compact document navigation.
     #[tool(
-        description = "Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
+        description = "List a filtered page of symbols in one file. Start with an absolute file_path, optional query and kind_filter, and a small limit. Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
         title = "Document Outline"
     )]
     async fn get_document_outline(
@@ -1948,7 +1941,7 @@ impl McplsServer {
     // read-only: returns proposed text edits, does not apply them -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose whole-file formatting as one changes document, including empty successful edits. positions_degraded:response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+        description = "Propose whole-file formatting as one changes document, including empty successful edits. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:response flags inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Format Document"
     )]
     async fn format_document(
@@ -1971,7 +1964,7 @@ impl McplsServer {
 
     /// Search for symbols across the workspace.
     #[tool(
-        description = concat!("Find workspace symbols by partial or fuzzy name. Multi-provider results name each symbol's server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
+        description = concat!("Find workspace symbols when you know part of the name but lack the file path. Multi-provider results name the server for each symbol. Outcomes follow config order. For not_started, make a file-scoped request in that language, then retry. For initializing, wait for startup. For unavailable, check server status and logs. include_targets adds portable targets or unavailable reasons. truncated flags omitted matches. Guidance covers empty answers and TypeScript recovery. ", positions_note_response!(), " ", out_of_workspace_note!(), " ", index_coverage_note!()),
         title = "Workspace Symbol Search"
     )]
     async fn workspace_symbol_search(
@@ -2045,7 +2038,7 @@ impl McplsServer {
     // read-only: returns proposed CodeAction edits, does not apply them --
     // mcpls has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose range quick fixes/refactorings/source actions; resolved edits and commands are retained. A line past EOF is invalid. truncated means actions/diagnostics/edits omitted; nonempty edit.dropped means incomplete edits. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes; execute command-only actions outside this MCP interface.",
+        description = "Propose quick fixes, refactorings or source actions for a range. Use kind_filter:quickfix for fixes. The range must be within the file. full:true includes exact normalized edits. Reject nonempty edit.dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. truncated flags omitted actions, diagnostics or edits. Check preview.status. Analysis freshness is unknown. Command-only actions require separate execution outside MCP.",
         title = "Code Actions"
     )]
     async fn get_code_actions(
@@ -2074,7 +2067,7 @@ impl McplsServer {
 
     /// Traverse a bounded caller or callee graph.
     #[tool(
-        description = "Caller/callee graph; required direction:incoming/outgoing. Use 1-based UTF-16 position, name, symbol_target, or unchanged item. Edges point caller-to-callee; ranges belong to caller. call_path_filter selects lexical peer paths; exclude wins; empty/null inactive. Keep root; prune rejected branches. usage.filtered_relationships counts examined rejections only. Unknown freshness; non-atomic.",
+        description = "Trace calls several levels in direction:incoming or outgoing. Set depth and max_nodes to bound traversal. Use 1-based UTF-16 position, symbol_name, symbol_target, or unchanged item. Edges point caller-to-callee and ranges belong to the caller. call_path_filter selects lexical peer paths. Excludes win. Empty/null is inactive. The root stays and rejected branches are pruned. usage.filtered_relationships counts examined rejections. Freshness is unknown and collection is non-atomic.",
         title = "Call Graph"
     )]
     async fn get_call_graph(
@@ -2144,7 +2137,7 @@ impl McplsServer {
 
     /// Get incoming calls (callers).
     #[tool(
-        description = "Find callers by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
+        description = "Find direct callers of a symbol. Use an unchanged item or absolute file_path with 1-based UTF-16 coordinates, symbol_name, or symbol_target. Direct results add status/indexing_in_progress and traverse only for a complete, reliable singleton. include_targets:true adds a symbol_target or unavailable reason per call. call_path_filter matches lexical caller paths. Excludes win. Empty/null is inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
         title = "Incoming Calls"
     )]
     async fn get_incoming_calls(
@@ -2182,7 +2175,7 @@ impl McplsServer {
 
     /// Get outgoing calls (callees).
     #[tool(
-        description = "Find callees by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
+        description = "Find direct callees of a symbol. Use an unchanged item or absolute file_path with 1-based UTF-16 coordinates, symbol_name, or symbol_target. Direct results add status/indexing_in_progress and traverse only for a complete, reliable singleton. include_targets:true adds a symbol_target or unavailable reason per call. call_path_filter matches lexical callee paths. Excludes win. Empty/null is inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
         title = "Outgoing Calls"
     )]
     async fn get_outgoing_calls(
@@ -2220,7 +2213,7 @@ impl McplsServer {
 
     /// Prepare type hierarchy at a position.
     #[tool(
-        description = "Type hierarchy at position: classes, interfaces, structs for get_supertypes / get_subtypes. Fixed cap; `truncated: true` means more exist. `indexing_in_progress: true`: routed server is indexing; empty/partial results may be incomplete. Non-UTF-16 `positions_degraded`: `\"request\"` means an unconverted query may select another symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured roots (lexical, advisory).",
+        description = concat!("Choose a type hierarchy item when several candidates match a position. get_supertypes and get_subtypes already prepare direct requests. Pass the selected item unchanged. The fixed cap sets truncated when candidates are omitted. ", indexing_note!(), " ", positions_note_request!(), " ", out_of_workspace_note!()),
         title = "Prepare Type Hierarchy"
     )]
     async fn prepare_type_hierarchy(
@@ -2242,7 +2235,7 @@ impl McplsServer {
 
     /// Get the supertypes (bases) of a type hierarchy item.
     #[tool(
-        description = concat!("Supertypes (base classes, implemented interfaces) at absolute `file_path` with `line`/`character` (1-based UTF-16), or `symbol_name` with optional `symbol_kind`/`container`. Reuse unchanged `item` for one-level traversal. Direct `status`: `ok`, `no_item`, `selection_required` (multiple/truncated preparation), or `preparation_incomplete` (degraded positions, highest precedence). Only a complete, reliable singleton traverses. Direct results include `indexing_in_progress` and name queries include `resolved_symbol`; item results omit these and status. Omitted items set `truncated: true`. ", positions_note_request!(), " ", out_of_workspace_note!()),
+        description = concat!("Find direct supertypes, such as base classes and implemented interfaces. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name with optional symbol_kind/container. Use an unchanged item for one-level traversal. Direct status: ok, no_item, selection_required (multiple or truncated candidates), or preparation_incomplete (degraded positions, takes precedence). Only a complete, reliable singleton traverses. Direct results include indexing_in_progress and name queries include resolved_symbol. Omitted items set truncated. ", positions_note_request!(), " ", out_of_workspace_note!()),
         title = "Supertypes"
     )]
     async fn get_supertypes(
@@ -2273,7 +2266,7 @@ impl McplsServer {
 
     /// Get the subtypes (derived types) of a type hierarchy item.
     #[tool(
-        description = concat!("Subtypes (derived classes, implementors) at absolute `file_path` with `line`/`character` (1-based UTF-16), or `symbol_name` with optional `symbol_kind`/`container`. Reuse unchanged `item` for one-level traversal. Direct `status`: `ok`, `no_item`, `selection_required` (multiple/truncated preparation), or `preparation_incomplete` (degraded positions, highest precedence). Only a complete, reliable singleton traverses. Direct results include `indexing_in_progress` and name queries include `resolved_symbol`; item results omit these and status. Omitted items set `truncated: true`. ", positions_note_request!(), " ", out_of_workspace_note!()),
+        description = concat!("Find direct subtypes, such as derived classes and implementors. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name with optional symbol_kind/container. Use an unchanged item for one-level traversal. Direct status: ok, no_item, selection_required (multiple or truncated candidates), or preparation_incomplete (degraded positions, takes precedence). Only a complete, reliable singleton traverses. Direct results include indexing_in_progress and name queries include resolved_symbol. Omitted items set truncated. ", positions_note_request!(), " ", out_of_workspace_note!()),
         title = "Subtypes"
     )]
     async fn get_subtypes(
@@ -2304,7 +2297,7 @@ impl McplsServer {
 
     /// Get all occurrences of the symbol at a position within one file.
     #[tool(
-        description = concat!("Occurrences of the symbol at position within the same file, each marked `read`, `write` or `text`. A file-local subset of get_references. Capped at a fixed maximum; `truncated: true` on the result means more exist than are returned. ", positions_note_request!()),
+        description = concat!("Mark occurrences of the symbol at the given position in this file as read, write, or text. A fixed cap sets truncated when occurrences are omitted. ", positions_note_request!()),
         title = "Document Highlights"
     )]
     async fn get_document_highlights(
@@ -2369,7 +2362,7 @@ impl McplsServer {
     // read-only: returns proposed text edits, does not apply them -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose formatting as one changes document for a valid range; reported edits are not filtered. A line past EOF is invalid. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+        description = "Propose formatting as one changes document for a range within the file. The provider may return edits outside that range. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:request means an unreliable range; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Format Range"
     )]
     async fn format_range(
@@ -2399,7 +2392,7 @@ impl McplsServer {
 
     /// Get cached diagnostics for a file.
     #[tool(
-        description = concat!("Cached diagnostics from server notifications. Faster than the pull-model diagnostics tool, no new analysis. Errors with a retryable `ServerInitializing` while the file's server is still starting, and with `ServerFailedToStart` if it failed to start, instead of returning an empty list. ", availability_note!(), " `indexing_in_progress: true` means the routed server was indexing at some point during this read, so results may be incomplete. `push_notifications_degraded: true` means the routed server crashed and was restarted, so push-only diagnostics (e.g. flycheck) are missing. ", positions_note_response!()),
+        description = concat!("Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. ", positions_note_response!()),
         title = "Cached Diagnostics"
     )]
     async fn get_cached_diagnostics(
@@ -2473,7 +2466,7 @@ impl McplsServer {
 
     /// Get signature help at a position.
     #[tool(
-        description = concat!("Signature help for a call. Returns signatures, documentation, and active indices. A parameter label may be absent when its provider offsets are invalid. ", indexing_note!(), " `positions_degraded: \"request\"` (non-UTF-16 servers only) means the queried position was sent unconverted, so the result may not match the position asked about and should not be trusted."),
+        description = concat!("Identify the active signature and parameter at a cursor position inside a call’s argument list. Returns signatures, documentation and active indices. A parameter label may be absent if provider offsets are invalid. ", indexing_note!(), " ", positions_note_request!()),
         title = "Signature Help"
     )]
     async fn get_signature_help(
@@ -2495,7 +2488,7 @@ impl McplsServer {
 
     /// Go to implementation locations.
     #[tool(
-        description = concat!("Trait or interface implementation locations. Address by absolute file_path with 1-based UTF-16 coordinates or symbol_name. ", location_source_note!()),
+        description = concat!("Go from a trait or interface declaration to its implementations. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. ", location_source_note!()),
         title = "Go to Implementation"
     )]
     async fn go_to_implementation(
@@ -2526,7 +2519,7 @@ impl McplsServer {
 
     /// Go to type definition location.
     #[tool(
-        description = concat!("Type definition locations for an expression or symbol. Address by absolute file_path with 1-based UTF-16 coordinates or symbol_name. ", location_source_note!()),
+        description = concat!("Go from an expression or symbol to the definition of its type. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. ", location_source_note!()),
         title = "Go to Type Definition"
     )]
     async fn go_to_type_definition(
@@ -2557,7 +2550,7 @@ impl McplsServer {
 
     /// Go to declaration location.
     #[tool(
-        description = concat!("Declaration locations at absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. ", location_source_note!()),
+        description = concat!("Go to the symbol’s separate declaration from a position. Use absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. ", location_source_note!()),
         title = "Go to Declaration"
     )]
     async fn go_to_declaration(
@@ -2663,7 +2656,7 @@ impl McplsServer {
 
     /// Restart LSP servers.
     #[tool(
-        description = "Restart LSP servers: stop the old process (graceful shutdown, then a kill of its whole process group) and start a fresh one, discarding its in-memory state. Use it when a server is wedged or serves a stale index (such as after a manifest edit). Give `servers` (ids) or `all: true`. Per server, `status` is `restarted` (with `indexing_state`; `coalesced: true` if another restart of the same server just finished; `push_notifications_degraded: true` means call it again), `failed` (with a typed `reason`; the server stays registered; `refused` means nothing was stopped and the old process keeps serving, any other reason means it was stopped and the next tool call retries), `throttled` (retry after `retry_in_ms`), `initializing` or `not_running`. Requests in flight on the old process fail with a retryable error. Processes that detach into their own session may survive; shared daemons the server started (e.g. Gradle) are killed. Destructive (it kills processes the server started, which other clients may share), not read-only and not idempotent.",
+        description = "Stop shared LSP server processes and start fresh ones. This discards in-memory state, interrupts in-flight requests and may kill daemons other clients use. Select servers by ID or all:true. A shutdown can kill the whole process group, while detached processes may survive. Inspect per-server status and reason. A refused restart leaves the old process running. retry_in_ms reports a throttle period. A restarted server may still be indexing. coalesced indicates a recent restart. push_notifications_degraded indicates missing push diagnostics.",
         title = "Restart Server",
         annotations(
             title = "Restart Server",
@@ -2691,7 +2684,7 @@ impl McplsServer {
 
     /// Report tool support for the selected context.
     #[tool(
-        description = "Tool support with runtime_provenance. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list configured provider languages. Coverage can be all, some, none, unknown (initializing), or always (local). Advertised support does not guarantee request success.",
+        description = "Check available tools for a selected language in this standalone instance. Use file_path to limit language coverage, or omit it for all languages. Workspace coverage retains its aggregate and workspace diagnostics routes list provider languages. Coverage and runtime_provenance describe the observed state and do not guarantee request success.",
         title = "Tool Support"
     )]
     async fn get_tool_support(
@@ -2721,7 +2714,7 @@ impl McplsServer {
 
     /// Get inlay hints for a range.
     #[tool(
-        description = concat!("Inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. ", indexing_note!(), " ", positions_note_request!()),
+        description = concat!("Read inferred types and parameter names shown as inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. ", indexing_note!(), " ", positions_note_request!()),
         title = "Inlay Hints"
     )]
     async fn get_inlay_hints(

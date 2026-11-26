@@ -2,7 +2,7 @@
   {
     "name": "diagnostics_delta",
     "title": "Diagnostics Delta",
-    "description": "Capture or compare exact diagnostic occurrences for one file. Reuse the returned baseline verbatim. mode:refresh synchronizes and pulls; cached observes resident cache only. Resolved indices mean absent from a complete comparable report, never proof of a source fix. Incomplete evidence retains matches and uncertain_removed. Baselines expire on runtime/server identity changes. Source freshness is always unknown.",
+    "description": "Compare one file’s diagnostics with a saved baseline, or capture a baseline for later comparison. Reuse the returned baseline verbatim. mode:refresh synchronizes and pulls; cached reads resident data. Resolved indices mark absence from a complete comparable report. Source freshness is unknown, so verify fixes in the source. Incomplete evidence retains matches and uncertain_removed. Baselines expire when the runtime or server identity changes.",
     "inputSchema": {
       "$defs": {
         "Baseline": {
@@ -1075,7 +1075,7 @@
   {
     "name": "format_document",
     "title": "Format Document",
-    "description": "Propose whole-file formatting as one changes document, including empty successful edits. positions_degraded:response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+    "description": "Propose whole-file formatting as one changes document, including empty successful edits. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:response flags inexact edit columns. Check preview.status. Analysis freshness is unknown.",
     "inputSchema": {
       "$defs": {
         "TabSize": {
@@ -1357,7 +1357,7 @@
   {
     "name": "format_range",
     "title": "Format Range",
-    "description": "Propose formatting as one changes document for a valid range; reported edits are not filtered. A line past EOF is invalid. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+    "description": "Propose formatting as one changes document for a range within the file. The provider may return edits outside that range. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:request means an unreliable range; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
     "inputSchema": {
       "$defs": {
         "TabSize": {
@@ -1667,7 +1667,7 @@
   {
     "name": "get_cached_diagnostics",
     "title": "Cached Diagnostics",
-    "description": "Cached diagnostics from server notifications. Faster than the pull-model diagnostics tool, no new analysis. Errors with a retryable `ServerInitializing` while the file's server is still starting, and with `ServerFailedToStart` if it failed to start, instead of returning an empty list. `availability`: `published` (an empty list means clean), `pending` (nothing published yet) or `evicted` (a publish was dropped); an empty list next to `pending` or `evicted` is not clean. `indexing_in_progress: true` means the routed server was indexing at some point during this read, so results may be incomplete. `push_notifications_degraded: true` means the routed server crashed and was restarted, so push-only diagnostics (e.g. flycheck) are missing. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
+    "description": "Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1832,7 +1832,7 @@
   {
     "name": "get_call_graph",
     "title": "Call Graph",
-    "description": "Caller/callee graph; required direction:incoming/outgoing. Use 1-based UTF-16 position, name, symbol_target, or unchanged item. Edges point caller-to-callee; ranges belong to caller. call_path_filter selects lexical peer paths; exclude wins; empty/null inactive. Keep root; prune rejected branches. usage.filtered_relationships counts examined rejections only. Unknown freshness; non-atomic.",
+    "description": "Trace calls several levels in direction:incoming or outgoing. Set depth and max_nodes to bound traversal. Use 1-based UTF-16 position, symbol_name, symbol_target, or unchanged item. Edges point caller-to-callee and ranges belong to the caller. call_path_filter selects lexical peer paths. Excludes win. Empty/null is inactive. The root stays and rejected branches are pruned. usage.filtered_relationships counts examined rejections. Freshness is unknown and collection is non-atomic.",
     "inputSchema": {
       "$defs": {
         "CallGraphDirection": {
@@ -2526,7 +2526,7 @@
   {
     "name": "get_code_actions",
     "title": "Code Actions",
-    "description": "Propose range quick fixes/refactorings/source actions; resolved edits and commands are retained. A line past EOF is invalid. truncated means actions/diagnostics/edits omitted; nonempty edit.dropped means incomplete edits. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes; execute command-only actions outside this MCP interface.",
+    "description": "Propose quick fixes, refactorings or source actions for a range. Use kind_filter:quickfix for fixes. The range must be within the file. full:true includes exact normalized edits. Reject nonempty edit.dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. truncated flags omitted actions, diagnostics or edits. Check preview.status. Analysis freshness is unknown. Command-only actions require separate execution outside MCP.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3005,7 +3005,7 @@
   {
     "name": "get_completions",
     "title": "Completions",
-    "description": "Discover API candidates ranked by typed-prefix match and sortText at 1-based UTF-16 positions. limit is 1..100 (default 20). include_documentation and include_completion_refs default false. Use a completion_ref with resolve_completion in the same session. trigger is 1..8 bytes or null. Display caps after redaction: 512/2048/4096 UTF-8 bytes for label/detail/documentation. The ranked prefix fits 65536 compact JSON bytes. omitted_count/truncated/truncated_fields report local limits. provider_is_incomplete preserves bool|null. positions_degraded:request means an unreliable target. No edits.",
+    "description": "Find API members or other completion candidates at the cursor (1-based UTF-16). Ranked by typed-prefix match and sortText. limit is 1..100 (default 20). include_documentation and include_completion_refs default false. Use completion_ref with resolve_completion in the same session. trigger is 1..8 bytes or null. omitted_count/truncated/truncated_fields report local limits. provider_is_incomplete preserves bool|null. positions_degraded:request means an unreliable target. Returns candidates only.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3162,7 +3162,7 @@
   {
     "name": "get_definition",
     "title": "Go to Definition",
-    "description": "Definition locations. Address by absolute file_path with 1-based UTF-16 coordinates, symbol_name or portable target. include_targets:true returns reusable targets. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from a use to the symbol’s definition. Use absolute file_path with 1-based UTF-16 coordinates, symbol_name, or a portable target. include_targets:true returns reusable targets. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -3825,7 +3825,7 @@
   {
     "name": "get_diagnostics",
     "title": "Diagnostics",
-    "description": "Diagnostics for file_path or file_paths (1..32, same workspace). Batch: ordered report/error; 4 concurrent, 100 diagnostics/file, 256 total, 8 KiB/diagnostic, 128 KiB/result. include_related adds provider messages and usable 1-based UTF-16 locations. context: enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. Empty results mean clean only when published and neither indexing nor truncated. push_notifications_degraded indicates lost push diagnostics after a restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
+    "description": "Check diagnostics for known files. Use file_path or file_paths (1..32, same workspace). Batch returns ordered reports or errors and caps diagnostics per file and overall. include_related adds provider messages and usable 1-based UTF-16 locations. context:enclosing_symbol adds symbol metadata. Origin: pull, push_cache or cache_after_failed_pull. An empty report means clean only when published, untruncated and outside indexing. push_notifications_degraded indicates lost push diagnostics after restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
     "inputSchema": {
       "$defs": {
         "ResultContext": {
@@ -4385,7 +4385,7 @@
   {
     "name": "get_document_highlights",
     "title": "Document Highlights",
-    "description": "Occurrences of the symbol at position within the same file, each marked `read`, `write` or `text`. A file-local subset of get_references. Capped at a fixed maximum; `truncated: true` on the result means more exist than are returned. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
+    "description": "Mark occurrences of the symbol at the given position in this file as read, write, or text. A fixed cap sets truncated when occurrences are omitted. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4524,7 +4524,7 @@
   {
     "name": "get_document_outline",
     "title": "Document Outline",
-    "description": "Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
+    "description": "List a filtered page of symbols in one file. Start with an absolute file_path, optional query and kind_filter, and a small limit. Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -4789,7 +4789,7 @@
   {
     "name": "get_document_symbols",
     "title": "Document Symbols",
-    "description": "Symbols in a file. Returns hierarchical outline with functions, classes, structs, and locations. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
+    "description": "Get symbols in one file with full ranges and the available hierarchy. Providers without hierarchical symbols return a flat list. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -5331,7 +5331,7 @@
   {
     "name": "get_incoming_calls",
     "title": "Incoming Calls",
-    "description": "Find callers by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical caller paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
+    "description": "Find direct callers of a symbol. Use an unchanged item or absolute file_path with 1-based UTF-16 coordinates, symbol_name, or symbol_target. Direct results add status/indexing_in_progress and traverse only for a complete, reliable singleton. include_targets:true adds a symbol_target or unavailable reason per call. call_path_filter matches lexical caller paths. Excludes win. Empty/null is inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -6050,7 +6050,7 @@
   {
     "name": "get_inlay_hints",
     "title": "Inlay Hints",
-    "description": "Inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
+    "description": "Read inferred types and parameter names shown as inlay hints in a 1-based range. Kind 1 is a type and kind 2 is a parameter. Truncated results omit extra hints. include_targets adds ordered label parts, inline source locations and ephemeral hint_ref values. Listing sends no resolve requests. The end line must exist. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -6253,7 +6253,7 @@
   {
     "name": "get_outgoing_calls",
     "title": "Outgoing Calls",
-    "description": "Find callees by unchanged item or by absolute file_path with 1-based UTF-16 line/character, symbol_name, or symbol_target. Direct results add status/indexing_in_progress. Direct traversal needs a complete nondegraded singleton. include_targets:true adds symbol_target for get_symbol_context or an unavailable reason per call. call_path_filter matches lexical callee paths. Exclude wins. Empty/null inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
+    "description": "Find direct callees of a symbol. Use an unchanged item or absolute file_path with 1-based UTF-16 coordinates, symbol_name, or symbol_target. Direct results add status/indexing_in_progress and traverse only for a complete, reliable singleton. include_targets:true adds a symbol_target or unavailable reason per call. call_path_filter matches lexical callee paths. Excludes win. Empty/null is inactive. filtered_calls counts examined rejections. Budget cuts set truncated. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -6972,7 +6972,7 @@
   {
     "name": "get_references",
     "title": "Find References",
-    "description": "References in server order with duplicates. Files mode groups exact URIs and retains first examples within 64 KiB. Reuse the group file_path as path_filter. include_targets adds portable location targets. context:symbol_source adds bodies to source and requires locations mode. broader_context adds excerpts. include_source adds excerpts under source, or broader_context when combined with symbol_source. truncated marks omitted results or incomplete counts. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+    "description": "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -8132,7 +8132,7 @@
   {
     "name": "get_signature_help",
     "title": "Signature Help",
-    "description": "Signature help for a call. Returns signatures, documentation, and active indices. A parameter label may be absent when its provider offsets are invalid. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded: \"request\"` (non-UTF-16 servers only) means the queried position was sent unconverted, so the result may not match the position asked about and should not be trusted.",
+    "description": "Identify the active signature and parameter at a cursor position inside a call’s argument list. Returns signatures, documentation and active indices. A parameter label may be absent if provider offsets are invalid. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -8271,7 +8271,7 @@
   {
     "name": "get_subtypes",
     "title": "Subtypes",
-    "description": "Subtypes (derived classes, implementors) at absolute `file_path` with `line`/`character` (1-based UTF-16), or `symbol_name` with optional `symbol_kind`/`container`. Reuse unchanged `item` for one-level traversal. Direct `status`: `ok`, `no_item`, `selection_required` (multiple/truncated preparation), or `preparation_incomplete` (degraded positions, highest precedence). Only a complete, reliable singleton traverses. Direct results include `indexing_in_progress` and name queries include `resolved_symbol`; item results omit these and status. Omitted items set `truncated: true`. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
+    "description": "Find direct subtypes, such as derived classes and implementors. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name with optional symbol_kind/container. Use an unchanged item for one-level traversal. Direct status: ok, no_item, selection_required (multiple or truncated candidates), or preparation_incomplete (degraded positions, takes precedence). Only a complete, reliable singleton traverses. Direct results include indexing_in_progress and name queries include resolved_symbol. Omitted items set truncated. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
     "inputSchema": {
       "$defs": {
         "HierarchyItem": {
@@ -8682,7 +8682,7 @@
   {
     "name": "get_supertypes",
     "title": "Supertypes",
-    "description": "Supertypes (base classes, implemented interfaces) at absolute `file_path` with `line`/`character` (1-based UTF-16), or `symbol_name` with optional `symbol_kind`/`container`. Reuse unchanged `item` for one-level traversal. Direct `status`: `ok`, `no_item`, `selection_required` (multiple/truncated preparation), or `preparation_incomplete` (degraded positions, highest precedence). Only a complete, reliable singleton traverses. Direct results include `indexing_in_progress` and name queries include `resolved_symbol`; item results omit these and status. Omitted items set `truncated: true`. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
+    "description": "Find direct supertypes, such as base classes and implemented interfaces. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name with optional symbol_kind/container. Use an unchanged item for one-level traversal. Direct status: ok, no_item, selection_required (multiple or truncated candidates), or preparation_incomplete (degraded positions, takes precedence). Only a complete, reliable singleton traverses. Direct results include indexing_in_progress and name queries include resolved_symbol. Omitted items set truncated. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
     "inputSchema": {
       "$defs": {
         "HierarchyItem": {
@@ -9093,7 +9093,7 @@
   {
     "name": "get_symbol_context",
     "title": "Symbol Context",
-    "description": "Bounded source and semantic sections for one symbol. Use position (1-based UTF-16) or symbol_name. Default: source and hover. Optional call_path_filter applies only to outgoing_calls; empty/null is inactive. resolve:direct (default) uses the query; definition follows one reliable in-workspace definition and adds query/resolution. Requested sections have independent status and optional reason/data. Freshness is unknown; collection is non-atomic.",
+    "description": "Read a symbol’s source and type in one request. Use position (1-based UTF-16) or symbol_name. Default sections are source and hover. call_path_filter applies only to outgoing_calls. resolve:direct uses the query. resolve:definition follows one reliable in-workspace definition and adds query/resolution. Check each section’s status. Freshness is unknown and collection is non-atomic.",
     "inputSchema": {
       "$defs": {
         "CallPathFilter": {
@@ -9487,7 +9487,7 @@
   {
     "name": "get_tool_support",
     "title": "Tool Support",
-    "description": "Tool support with runtime_provenance. file_path limits language-scoped coverage. Workspace coverage retains its aggregate. Workspace diagnostics routes list configured provider languages. Coverage can be all, some, none, unknown (initializing), or always (local). Advertised support does not guarantee request success.",
+    "description": "Check available tools for a selected language in this standalone instance. Use file_path to limit language coverage, or omit it for all languages. Workspace coverage retains its aggregate and workspace diagnostics routes list provider languages. Coverage and runtime_provenance describe the observed state and do not guarantee request success.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -9813,7 +9813,7 @@
   {
     "name": "get_workspace_diagnostics",
     "title": "Workspace Diagnostics",
-    "description": "Pull fresh diagnostics from one server. Dispatcher requires workspace_path. directory_path filters before output limits. Ranges are zero-based.",
+    "description": "Request a workspace diagnostic report from one configured provider, including unopened files. Dispatcher requires workspace_path. directory_path filters before output limits. Check status and truncated before interpreting an empty report. Ranges are zero-based and use the reported position_encoding.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -10012,7 +10012,7 @@
   {
     "name": "go_to_declaration",
     "title": "Go to Declaration",
-    "description": "Declaration locations at absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go to the symbol’s separate declaration from a position. Use absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -10475,7 +10475,7 @@
   {
     "name": "go_to_implementation",
     "title": "Go to Implementation",
-    "description": "Trait or interface implementation locations. Address by absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from a trait or interface declaration to its implementations. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -11060,7 +11060,7 @@
   {
     "name": "go_to_type_definition",
     "title": "Go to Type Definition",
-    "description": "Type definition locations for an expression or symbol. Address by absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from an expression or symbol to the definition of its type. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -11645,7 +11645,7 @@
   {
     "name": "prepare_type_hierarchy",
     "title": "Prepare Type Hierarchy",
-    "description": "Type hierarchy at position: classes, interfaces, structs for get_supertypes / get_subtypes. Fixed cap; `truncated: true` means more exist. `indexing_in_progress: true`: routed server is indexing; empty/partial results may be incomplete. Non-UTF-16 `positions_degraded`: `\"request\"` means an unconverted query may select another symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured roots (lexical, advisory).",
+    "description": "Choose a type hierarchy item when several candidates match a position. get_supertypes and get_subtypes already prepare direct requests. Pass the selected item unchanged. The fixed cap sets truncated when candidates are omitted. `indexing_in_progress: true`: the routed server was still indexing, so an empty or partial result may be incomplete. `positions_degraded` (non-UTF-16 servers): `\"request\"` means an unconverted query may identify a different symbol; do not trust it. `\"response\"` means returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory).",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -12120,7 +12120,7 @@
   {
     "name": "rename_symbol",
     "title": "Rename Symbol",
-    "description": "Propose a workspace rename by position or symbol_name. Resolve once; ambiguous names return candidates. Prepare on the rename server when supported. status:proposed has position,preparation,changes; not_renameable has no edits or preview. Preparation rejection stops rename; operational errors remain errors. Empty edits remain proposed. Nonempty dropped means incomplete: do not apply. positions_degraded:request means unreliable target; response means inexact edit columns. full defaults false; true adds exact normalized raw edits. preview.status:complete/truncated/unavailable; unified diffs have 3 context lines. Secret redaction sets redacted:true; raw edits stay exact. preview_source(origin,sha256) identifies observed bytes, not analyzed input; analysis_freshness:unknown. supplied_version preserves integer/null only when supplied. Budgets:32 files,8 MiB source+constructed text,2 s best-effort reads,100 ms off-executor diff,64 KiB display after final redaction. Limits retain edits. No writes/commands.",
+    "description": "Propose a workspace rename by position or symbol_name. Ambiguous names return candidates. Prepare on the rename server when supported. status:proposed includes position, preparation and changes (possibly empty). not_renameable contains no edits. full:true includes exact normalized edits. Reject nonempty dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -12921,7 +12921,7 @@
   {
     "name": "restart_server",
     "title": "Restart Server",
-    "description": "Restart LSP servers: stop the old process (graceful shutdown, then a kill of its whole process group) and start a fresh one, discarding its in-memory state. Use it when a server is wedged or serves a stale index (such as after a manifest edit). Give `servers` (ids) or `all: true`. Per server, `status` is `restarted` (with `indexing_state`; `coalesced: true` if another restart of the same server just finished; `push_notifications_degraded: true` means call it again), `failed` (with a typed `reason`; the server stays registered; `refused` means nothing was stopped and the old process keeps serving, any other reason means it was stopped and the next tool call retries), `throttled` (retry after `retry_in_ms`), `initializing` or `not_running`. Requests in flight on the old process fail with a retryable error. Processes that detach into their own session may survive; shared daemons the server started (e.g. Gradle) are killed. Destructive (it kills processes the server started, which other clients may share), not read-only and not idempotent.",
+    "description": "Stop shared LSP server processes and start fresh ones. This discards in-memory state, interrupts in-flight requests and may kill daemons other clients use. Select servers by ID or all:true. A shutdown can kill the whole process group, while detached processes may survive. Inspect per-server status and reason. A refused restart leaves the old process running. retry_in_ms reports a throttle period. A restarted server may still be indexing. coalesced indicates a recent restart. push_notifications_degraded indicates missing push diagnostics.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -13173,7 +13173,7 @@
   {
     "name": "workspace_symbol_search",
     "title": "Workspace Symbol Search",
-    "description": "Find workspace symbols by partial or fuzzy name. Multi-provider results name each symbol's server. Outcomes follow config order. For not_started, make a file-scoped request with an absolute source path in that language, then retry. For initializing, retry after startup. Restart unavailable servers. include_targets adds portable targets or unavailable reasons. limit is capped. truncated marks omitted matches. Guidance covers empty answers and TypeScript recovery. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
+    "description": "Find workspace symbols when you know part of the name but lack the file path. Multi-provider results name the server for each symbol. Outcomes follow config order. For not_started, make a file-scoped request in that language, then retry. For initializing, wait for startup. For unavailable, check server status and logs. include_targets adds portable targets or unavailable reasons. truncated flags omitted matches. Guidance covers empty answers and TypeScript recovery. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact. `out_of_workspace: true`: not provably in configured workspace roots (lexical, advisory). On an empty result, `index_coverage` gives `synced_documents` (documents currently synced) and `server_restarted` (once true, stays true); the server may not index other files, so not proof of absence.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
