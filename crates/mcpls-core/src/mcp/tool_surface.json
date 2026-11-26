@@ -1667,7 +1667,7 @@
   {
     "name": "get_cached_diagnostics",
     "title": "Cached Diagnostics",
-    "description": "Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
+    "description": "Diagnostic lines and columns are already 1-based. Columns count UTF-16 code units. Report the returned values directly. Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. `positions_degraded: \"response\"` (non-UTF-16 servers only) means some returned `character` offsets may be inexact.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

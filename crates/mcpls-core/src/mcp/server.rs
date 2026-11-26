@@ -2392,7 +2392,7 @@ impl McplsServer {
 
     /// Get cached diagnostics for a file.
     #[tool(
-        description = concat!("Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. ", positions_note_response!()),
+        description = concat!("Diagnostic lines and columns are already 1-based. Columns count UTF-16 code units. Report the returned values directly. Read cached diagnostics for a file without requesting new analysis. The cache contains server notifications and the last full pull report. ServerInitializing is retryable. ServerFailedToStart reports a startup failure. Treat an empty result as clean only when availability is published, indexing_in_progress is false, and push notifications are intact. pending and evicted do not establish cleanliness. push_notifications_degraded flags lost push diagnostics after restart. ", positions_note_response!()),
         title = "Cached Diagnostics"
     )]
     async fn get_cached_diagnostics(
