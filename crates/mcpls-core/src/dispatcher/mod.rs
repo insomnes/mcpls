@@ -304,7 +304,7 @@ pub fn config_is_inside_workspace(source: &Path, config: &DispatcherConfig) -> R
     }
     for entry in &config.auto_workspaces {
         let root =
-            dunce::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
+            std::fs::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
         if canonical.starts_with(root) {
             return Ok(true);
         }
@@ -336,7 +336,7 @@ fn automatic_approvals(config: &DispatcherConfig) -> Result<Vec<Approval>> {
             return Err(DispatchError::invalid(&entry.path));
         }
         let root =
-            dunce::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
+            std::fs::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
         if !root.is_dir() {
             return Err(DispatchError::invalid(&entry.path));
         }
@@ -604,7 +604,6 @@ impl Dispatcher {
         if selection.temporary {
             let canonical = tokio::fs::canonicalize(path)
                 .await
-                .map(|path| dunce::simplified(&path).to_path_buf())
                 .map_err(|_| DispatchError::invalid(path))?;
             let explicit = self.entries.lock().await.values().any(|entry| {
                 !entry.selection.temporary && canonical.starts_with(entry.selection.root())

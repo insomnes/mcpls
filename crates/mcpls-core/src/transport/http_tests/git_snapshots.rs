@@ -27,10 +27,13 @@ fn git(root: &Path, args: &[&str]) -> String {
             command.env_remove(key);
         }
     }
+    let null_device = if cfg!(windows) { "NUL" } else { "/dev/null" };
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
     let output = command
         .current_dir(root)
         .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", null_device)
         .args([
             "-c",
             "user.name=Test",
@@ -211,13 +214,7 @@ async fn closing_one_session_preserves_the_other_snapshot_hold() {
     assert!(error.message.contains("close_snapshot"));
     let snapshot = PathBuf::from(first["workspace_path"].as_str().unwrap());
     assert_eq!(fs::read(snapshot.join("file.txt")).unwrap(), b"committed\n");
-    let listed = git(&repo, &["worktree", "list", "--porcelain", "-z"]);
-    assert!(
-        listed
-            .split('\0')
-            .any(|part| part.strip_prefix("worktree ") == snapshot.to_str()),
-        "missing {snapshot:?} in {listed:?}"
-    );
+    assert!(is_registered(&repo, &snapshot));
     let close = json!({"workspace_path":snapshot});
     for _ in 0..2 {
         call(&one, "close_snapshot", close.clone()).await.unwrap();
@@ -249,7 +246,7 @@ async fn closing_one_session_preserves_the_other_snapshot_hold() {
     assert_eq!(batch["results"][1]["status"], "error");
     call(&two, "close_snapshot", close).await.unwrap();
     assert!(!snapshot.exists());
-    assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(snapshot.to_str().unwrap()));
+    assert!(!is_registered(&repo, &snapshot));
     assert_eq!(fs::read(source).unwrap(), b"dirty\n");
     assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
     one.cancel().await.unwrap();
@@ -257,4 +254,100 @@ async fn closing_one_session_preserves_the_other_snapshot_hold() {
     dispatcher.shutdown().await;
     serving.abort();
     let _ = serving.await;
+}
+
+fn is_registered(repo: &Path, checkout: &Path) -> bool {
+    git(repo, &["worktree", "list", "--porcelain", "-z"])
+        .split('\0')
+        .filter_map(|field| field.strip_prefix("worktree "))
+        .any(|path| crate::bridge::paths_equal_exact(Path::new(path), checkout))
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn snapshot_accepts_long_descendant_under_a_short_windows_root() {
+    use std::os::windows::ffi::OsStrExt as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let repo = root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    let folder = "source".repeat(19);
+    let rel = Path::new(&folder).join("source.rs");
+    fs::create_dir(repo.join(&folder)).unwrap();
+    fs::write(repo.join(&rel), "fn witness() {}\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-qm", "fixture"]);
+    let commit = git(&repo, &["rev-parse", "HEAD"]);
+    let (dispatcher, addr, serving) = start(root, ToolProfile::Agent).await;
+    let client = connect(addr).await;
+    let opened = call(
+        &client,
+        "open_snapshot",
+        json!({"workspace_path":repo,"git_commit":commit}),
+    )
+    .await
+    .unwrap();
+    let snapshot = PathBuf::from(opened["workspace_path"].as_str().unwrap());
+    let ordinary = dunce::simplified(&snapshot);
+    assert_ne!(
+        ordinary.as_os_str(),
+        snapshot.as_os_str(),
+        "fixture needs a short DOS root"
+    );
+    let long_file = ordinary.join(&rel);
+    assert!(long_file.as_os_str().encode_wide().count() > 260);
+    assert_eq!(fs::read_to_string(&long_file).unwrap(), "fn witness() {}\n");
+
+    // Both spellings select the held runtime through the ordinary MCP API.
+    for file in [&long_file, &fs::canonicalize(&long_file).unwrap()] {
+        let report = call(&client, "get_tool_support", json!({"file_path":file}))
+            .await
+            .unwrap();
+        assert_eq!(report["basis"], "runtime");
+        assert_eq!(report["workspace_path"], json!(snapshot));
+    }
+    call(
+        &client,
+        "close_snapshot",
+        json!({"workspace_path":ordinary}),
+    )
+    .await
+    .unwrap();
+    assert!(!snapshot.exists() && !is_registered(&repo, &snapshot));
+    client.cancel().await.unwrap();
+    dispatcher.shutdown().await;
+    serving.abort();
+    let _ = serving.await;
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn untrusted_dispatcher_rejects_long_profile_inside_short_windows_parent() {
+    use std::os::windows::ffi::OsStrExt as _;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let parent = temp.path().join("parent");
+    let nested = parent.join("a".repeat(130)).join("b".repeat(130));
+    fs::create_dir_all(&nested).unwrap();
+    let profile = nested.join("profile.toml");
+    fs::write(&profile, "").unwrap();
+    assert!(parent.as_os_str().encode_wide().count() < 260);
+    assert!(profile.as_os_str().encode_wide().count() > 260);
+
+    let mut config: ServerConfig = toml::from_str(&format!(
+        "[dispatcher]\nenabled=true\n[[dispatcher.auto_workspaces]]\npath={parent:?}\nprofile={profile:?}\n"
+    )).unwrap();
+    config.workspace_trust = crate::config::WorkspaceTrust::untrusted([]);
+    let transport = crate::Transport::Http(super::HttpConfig::new("127.0.0.1:0".parse().unwrap()));
+    let error = tokio::time::timeout(
+        Duration::from_secs(10),
+        crate::serve_with(config, transport),
+    )
+    .await
+    .expect("startup accepted the profile under the untrusted parent")
+    .unwrap_err();
+    assert!(error.to_string().contains("profile"), "{error}");
 }

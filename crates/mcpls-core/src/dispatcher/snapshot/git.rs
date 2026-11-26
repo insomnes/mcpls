@@ -23,7 +23,7 @@ fn command(git_dir: &Path) -> Command {
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_TERMINAL_PROMPT", "0")
         .arg("--git-dir")
-        .arg(git_dir)
+        .arg(dunce::simplified(git_dir))
         .args(["-c", "core.fsmonitor=false"])
         .args([
             "-c",
@@ -35,6 +35,9 @@ fn command(git_dir: &Path) -> Command {
         .args(["-c", "maintenance.auto=false"]);
     cmd.arg("-c")
         .arg(format!("core.hooksPath={}", null_device()));
+    // Managed checkout paths can exceed MAX_PATH even for a short source root.
+    #[cfg(windows)]
+    cmd.args(["-c", "core.longpaths=true"]);
     cmd
 }
 
@@ -107,7 +110,7 @@ pub(super) fn materialize(
             ])
             .arg(checkout.file_name().ok_or_else(invalid_tree)?)
             .arg("--")
-            .arg(checkout)
+            .arg(dunce::simplified(checkout))
             .arg(sha)
             .output()?,
     )?;
@@ -119,7 +122,7 @@ pub(super) fn materialize(
     checked(
         command(&git_dir)
             .arg("--work-tree")
-            .arg(checkout)
+            .arg(dunce::simplified(checkout))
             .args(["read-tree", sha])
             .output()?,
     )?;

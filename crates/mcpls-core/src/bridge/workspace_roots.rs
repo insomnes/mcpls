@@ -54,10 +54,6 @@ impl CaseRule {
 /// across `\\server\share` and `\\?\UNC\server\share` (dunce keeps the
 /// verbatim form for paths beyond `MAX_PATH`).
 fn prefix_eq(a: PrefixComponent<'_>, b: PrefixComponent<'_>) -> bool {
-    let same_name = |x: &std::ffi::OsStr, y: &std::ffi::OsStr| {
-        x.to_string_lossy()
-            .eq_ignore_ascii_case(&y.to_string_lossy())
-    };
     match (a.kind(), b.kind()) {
         (Prefix::Disk(x) | Prefix::VerbatimDisk(x), Prefix::Disk(y) | Prefix::VerbatimDisk(y)) => {
             x.eq_ignore_ascii_case(&y)
@@ -65,7 +61,7 @@ fn prefix_eq(a: PrefixComponent<'_>, b: PrefixComponent<'_>) -> bool {
         (
             Prefix::UNC(server_a, share_a) | Prefix::VerbatimUNC(server_a, share_a),
             Prefix::UNC(server_b, share_b) | Prefix::VerbatimUNC(server_b, share_b),
-        ) => same_name(server_a, server_b) && same_name(share_a, share_b),
+        ) => server_a.eq_ignore_ascii_case(server_b) && share_a.eq_ignore_ascii_case(share_b),
         _ => a == b,
     }
 }
@@ -79,6 +75,17 @@ fn strip_root<'p>(path: &'p Path, root: &Path, rule: CaseRule) -> Option<&'p Pat
     root.components()
         .all(|r| components.next().is_some_and(|c| rule.components_eq(c, r)))
         .then_some(components.as_path())
+}
+
+/// Match a root without folding directory names. Windows DOS and UNC
+/// prefixes may use either their ordinary or verbatim spelling.
+pub fn strip_root_exact<'p>(path: &'p Path, root: &Path) -> Option<&'p Path> {
+    strip_root(path, root, CaseRule::Exact)
+}
+
+/// Compare complete paths using the same component rules as containment.
+pub fn paths_equal_exact(left: &Path, right: &Path) -> bool {
+    strip_root_exact(left, right).is_some_and(|suffix| suffix.as_os_str().is_empty())
 }
 
 fn is_within(path: &Path, root: &Path, rule: CaseRule) -> bool {

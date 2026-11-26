@@ -65,7 +65,7 @@ async fn canonical_move_endpoint(path: &Path) -> Result<PathBuf, McpError> {
     let canonical = tokio::fs::canonicalize(parent)
         .await
         .map_err(|_| DispatchError::invalid(path).wire())?;
-    Ok(dunce::simplified(&canonical).join(name))
+    Ok(canonical.join(name))
 }
 
 fn hierarchy(value: &mut Value) {
@@ -490,7 +490,6 @@ impl McplsServer {
             } else {
                 tokio::fs::canonicalize(&file)
                     .await
-                    .map(|path| dunce::simplified(&path).to_path_buf())
                     .map_err(|_| DispatchError::invalid(&file).wire())?
             };
             if envelope_file.is_some() {
@@ -1009,7 +1008,6 @@ impl McplsServer {
             .map_err(DispatchError::wire)?;
         let canonical = tokio::fs::canonicalize(path.as_path())
             .await
-            .map(|path| dunce::simplified(&path).to_path_buf())
             .map_err(|_| DispatchError::invalid(path.as_path()).wire())?;
         lease
             .resident

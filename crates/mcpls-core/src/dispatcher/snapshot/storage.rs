@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bridge::paths_equal_exact;
+
 const OWNER_LOCK: &str = "owner.lock";
 const RECEIPT: &str = "registration.json";
 #[cfg(feature = "transport-http")]
@@ -47,7 +49,7 @@ impl Store {
             Err(error) => return Err(error),
         }
         assert_private_dir(base)?;
-        let base = dunce::canonicalize(base)?;
+        let base = fs::canonicalize(base)?;
 
         // Serialize publication and discovery of process directories. Each live
         // process then holds its own lock while it works in its directory.
@@ -243,11 +245,7 @@ fn invalid_receipt() -> io::Error {
 fn reject_unexpected_directory(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Ok(metadata)
-            if metadata.is_dir() && dunce::canonicalize(path)? == dunce::simplified(path) =>
-        {
-            Ok(())
-        }
+        Ok(metadata) if metadata.is_dir() && fs::canonicalize(path)? == path => Ok(()),
         Ok(_) => Err(invalid_receipt()),
         Err(error) => Err(error),
     }
@@ -271,28 +269,37 @@ pub(super) fn owned_registration(
     // A crash before the worktree .git file was written can leave the
     // lock and the reverse pointer as the only durable ownership evidence.
     let lock = registration.join("locked");
-    let owned_lock = points_to(&lock, b"", Path::new(name))?
-        || allow_partial && points_to(&lock, b"", Path::new("initializing"))?;
+    let reason = metadata_line(&lock)?;
+    let owned_lock = reason
+        .as_deref()
+        .is_some_and(|reason| name == reason || allow_partial && reason == "initializing");
     let git_file = checkout.join(".git");
     if !owned_lock
-        || !points_to(&registration.join("gitdir"), b"", &git_file)?
+        || !points_to(&registration.join("gitdir"), "", &git_file)?
         || (!allow_partial || git_file.exists())
-            && !points_to(&git_file, b"gitdir: ", &registration)?
+            && !points_to(&git_file, "gitdir: ", &registration)?
     {
         return Err(invalid_receipt());
     }
     Ok(Some(registration))
 }
 
-fn points_to(file: &Path, prefix: &[u8], path: &Path) -> io::Result<bool> {
+fn points_to(file: &Path, prefix: &str, path: &Path) -> io::Result<bool> {
+    Ok(metadata_line(file)?
+        .as_deref()
+        .and_then(|line| line.strip_prefix(prefix))
+        .is_some_and(|value| paths_equal_exact(Path::new(value), path)))
+}
+
+fn metadata_line(file: &Path) -> io::Result<Option<String>> {
     let metadata = fs::symlink_metadata(file)?;
     if !metadata.is_file() || metadata.len() > 65_536 {
-        return Ok(false);
+        return Ok(None);
     }
-    let bytes = fs::read(file)?;
-    Ok(bytes
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_suffix(b"\n"))
-        .and_then(|value| std::str::from_utf8(value).ok())
-        .is_some_and(|value| dunce::simplified(Path::new(value)) == dunce::simplified(path)))
+    let mut value = fs::read_to_string(file)?;
+    if !value.ends_with('\n') {
+        return Ok(None);
+    }
+    value.pop();
+    Ok(Some(value))
 }

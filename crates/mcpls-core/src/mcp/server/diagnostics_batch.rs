@@ -121,10 +121,9 @@ impl McplsServer {
         for (index, path) in paths.iter().enumerate() {
             // Match single-file dispatch: demand and reads use the approved
             // canonical spelling, while the response preserves the input.
-            let read_path = tokio::fs::canonicalize(path).await.map_or_else(
-                |_| PathBuf::from(path),
-                |path| dunce::simplified(&path).to_path_buf(),
-            );
+            let read_path = tokio::fs::canonicalize(path)
+                .await
+                .unwrap_or_else(|_| PathBuf::from(path));
             let original = Path::new(path);
             // Check snapshot containment from the original spelling so a
             // symlink cannot turn a snapshot item into an ordinary source.

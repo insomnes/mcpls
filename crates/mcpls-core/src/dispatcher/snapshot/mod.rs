@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use tokio_util::sync::CancellationToken;
 
 use super::{DispatchError, Dispatcher, Identity, ObjectId, Result, Selection, profile};
+use crate::bridge::strip_root_exact;
 use crate::util::lock_std;
 
 #[derive(Default)]
@@ -143,29 +144,29 @@ impl Drop for Reservation {
 
 impl Snapshots {
     pub(super) fn owns_path(&self, path: &Path) -> bool {
-        let path = dunce::simplified(path);
         if self
             .store
             .get()
             .and_then(storage::Store::base)
-            .is_some_and(|base| path.starts_with(base))
+            .is_some_and(|base| strip_root_exact(path, base).is_some())
         {
             return true;
         }
         let Some(base) = storage::spool_root() else {
             return false;
         };
-        path.starts_with(&base)
-            || dunce::canonicalize(&base).is_ok_and(|base| path.starts_with(base))
+        strip_root_exact(path, &base).is_some()
+            || std::fs::canonicalize(&base)
+                .is_ok_and(|base| strip_root_exact(path, &base).is_some())
     }
 
     fn held_at(&self, owner: Option<&Owner>, path: &Path) -> Result<Arc<Snapshot>> {
-        let path = dunce::simplified(path);
         let owner = owner.ok_or_else(|| DispatchError::not_approved(path))?;
         lock_std(&self.records)
             .iter()
             .find(|record| {
-                path.starts_with(&record.snapshot.root) && record.holders.contains_key(&owner.id)
+                strip_root_exact(path, &record.snapshot.root).is_some()
+                    && record.holders.contains_key(&owner.id)
             })
             .map(|record| record.snapshot.clone())
             .ok_or_else(|| DispatchError::not_approved(path))
@@ -388,12 +389,11 @@ impl Dispatcher {
         if !path.is_absolute() {
             return Err(DispatchError::invalid(path));
         }
-        let path = dunce::simplified(path);
         let closed = {
             let mut records = lock_std(&self.snapshots.records);
             records
                 .iter_mut()
-                .find(|record| path.starts_with(&record.snapshot.root))
+                .find(|record| strip_root_exact(path, &record.snapshot.root).is_some())
                 .and_then(|record| {
                     record.release(&owner.id);
                     record
@@ -456,7 +456,7 @@ impl Dispatcher {
         directory: bool,
     ) -> Result<Selection> {
         let key = &snapshot.key;
-        let canonical = dunce::canonicalize(path).map_err(|_| DispatchError::invalid(path))?;
+        let canonical = std::fs::canonicalize(path).map_err(|_| DispatchError::invalid(path))?;
         if !canonical.starts_with(&snapshot.root)
             || directory && !canonical.is_dir()
             || ObjectId::read(&key.common)? != key.common_object
@@ -562,7 +562,8 @@ async fn source_key(
 }
 
 fn project_root(snapshot: &Snapshot) -> Result<()> {
-    if !dunce::canonicalize(&snapshot.root).is_ok_and(|path| path == snapshot.root && path.is_dir())
+    if !std::fs::canonicalize(&snapshot.root)
+        .is_ok_and(|path| path == snapshot.root && path.is_dir())
     {
         return Err(project_missing());
     }

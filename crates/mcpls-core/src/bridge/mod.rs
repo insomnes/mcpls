@@ -91,6 +91,7 @@ pub(crate) use translator::{
 #[cfg(test)]
 pub(crate) use workspace_roots::{CanonicalizeFn, ProcessCwd};
 pub(crate) use workspace_roots::{
-    EditUriVerdict, file_move_parent, join_relative_root, lexically_normalize, probe_root,
+    EditUriVerdict, file_move_parent, join_relative_root, lexically_normalize, paths_equal_exact,
+    probe_root, strip_root_exact,
 };
 pub use workspace_roots::{WorkspacePath, WorkspaceRoots};
