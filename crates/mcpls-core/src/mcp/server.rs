@@ -1652,7 +1652,7 @@ impl McplsServer {
     // read-only: returns a proposed WorkspaceEdit, does not apply it -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose a workspace rename by position or symbol_name. Ambiguous names return candidates. Prepare on the rename server when supported. status:proposed includes position, preparation and changes (possibly empty). not_renameable contains no edits. full:true includes exact normalized edits. Reject nonempty dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
+        description = "Propose a workspace rename by position or symbol_name. Ambiguous names return candidates. Prepare on the rename server when supported. status:proposed includes position, preparation and changes (possibly empty). not_renameable contains no edits. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Reject nonempty dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Rename Symbol"
     )]
     async fn rename_symbol(
@@ -1941,7 +1941,7 @@ impl McplsServer {
     // read-only: returns proposed text edits, does not apply them -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose whole-file formatting as one changes document, including empty successful edits. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:response flags inexact edit columns. Check preview.status. Analysis freshness is unknown.",
+        description = "Propose whole-file formatting as one changes document, including empty successful edits. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Apply only complete edits with verified ranges. positions_degraded:response flags inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Format Document"
     )]
     async fn format_document(
@@ -2038,7 +2038,7 @@ impl McplsServer {
     // read-only: returns proposed CodeAction edits, does not apply them --
     // mcpls has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose quick fixes, refactorings or source actions for a range. Use kind_filter:quickfix for fixes. The range must be within the file. full:true includes exact normalized edits. Reject nonempty edit.dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. truncated flags omitted actions, diagnostics or edits. Check preview.status. Analysis freshness is unknown. Command-only actions require separate execution outside MCP.",
+        description = "Propose quick fixes, refactorings or source actions for a range. Use kind_filter:quickfix for fixes. The range must be within the file. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Reject nonempty edit.dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. truncated flags omitted actions, diagnostics or edits. Check preview.status. Analysis freshness is unknown. Command-only actions require separate execution outside MCP.",
         title = "Code Actions"
     )]
     async fn get_code_actions(
@@ -2362,7 +2362,7 @@ impl McplsServer {
     // read-only: returns proposed text edits, does not apply them -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose formatting as one changes document for a range within the file. The provider may return edits outside that range. full:true includes exact normalized edits. Apply only complete edits with verified ranges. positions_degraded:request means an unreliable range; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
+        description = "Propose formatting as one changes document for a range within the file. The provider may return edits outside that range. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Apply only complete edits with verified ranges. positions_degraded:request means an unreliable range; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
         title = "Format Range"
     )]
     async fn format_range(
@@ -2466,7 +2466,7 @@ impl McplsServer {
 
     /// Get signature help at a position.
     #[tool(
-        description = concat!("Identify the active signature and parameter at a cursor position inside a call’s argument list. Returns signatures, documentation and active indices. A parameter label may be absent if provider offsets are invalid. ", indexing_note!(), " ", positions_note_request!()),
+        description = concat!("Identify the active signature and parameter at a cursor position inside a call’s argument list. Returns signatures, documentation and active indices. A parameter label may be absent if provider offsets are invalid. ", indexing_note!(), " `positions_degraded: \"request\"` flags an unconverted query position on a non-UTF-16 server. Treat the result as unreliable."),
         title = "Signature Help"
     )]
     async fn get_signature_help(
@@ -2656,7 +2656,7 @@ impl McplsServer {
 
     /// Restart LSP servers.
     #[tool(
-        description = "Stop shared LSP server processes and start fresh ones. This discards in-memory state, interrupts in-flight requests and may kill daemons other clients use. Select servers by ID or all:true. A shutdown can kill the whole process group, while detached processes may survive. Inspect per-server status and reason. A refused restart leaves the old process running. retry_in_ms reports a throttle period. A restarted server may still be indexing. coalesced indicates a recent restart. push_notifications_degraded indicates missing push diagnostics.",
+        description = "Stop shared LSP server processes and start fresh ones. This discards in-memory state, interrupts in-flight requests and may kill daemons other clients use. Select servers by ID or all:true. A shutdown can kill the whole process group, while detached processes may survive. Inspect per-server status and reason. A refused restart leaves the old process running. After spawn_failed or initialize_failed the old process is stopped. The next ordinary request routed to that server retries startup. retry_in_ms reports a throttle period. A restarted server may still be indexing. coalesced indicates a recent restart. push_notifications_degraded indicates missing push diagnostics.",
         title = "Restart Server",
         annotations(
             title = "Restart Server",
