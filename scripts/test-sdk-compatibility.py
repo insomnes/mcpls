@@ -229,7 +229,10 @@ def run(binary, temp):
     catalog = json.loads(
         (CORE / "src/mcp/tool_surface_agent.json").read_text(encoding="utf-8")
     )
-    names = sorted([tool["name"] for tool in catalog] + ["get_workspace_status"])
+    names = sorted(
+        [tool["name"] for tool in catalog]
+        + ["get_workspace_status", "open_snapshot", "close_snapshot"]
+    )
     clients = prepare_clients(temp)
     workspaces = temp / "workspaces"
     config = write_config(temp, [workspaces / language for language, _, _ in clients])

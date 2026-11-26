@@ -23,6 +23,8 @@ pub struct DispatcherConfig {
     pub enabled: bool,
     /// Maximum resident runtimes, including starts and cleanup.
     pub max_resident_workspaces: NonZeroUsize,
+    /// Maximum materialized or in-flight Git snapshots in this process.
+    pub max_open_snapshots: NonZeroUsize,
     /// Global concurrent LSP initialize limit.
     pub max_concurrent_starts: NonZeroUsize,
     /// Inactive, unpinned runtime lifetime.
@@ -42,6 +44,7 @@ impl Default for DispatcherConfig {
         Self {
             enabled: false,
             max_resident_workspaces: NonZeroUsize::MIN.saturating_add(3),
+            max_open_snapshots: NonZeroUsize::MIN.saturating_add(7),
             max_concurrent_starts: NonZeroUsize::MIN.saturating_add(1),
             idle_timeout_seconds: NonZeroU64::MIN.saturating_add(599),
             reconcile_interval_seconds: NonZeroU64::MIN.saturating_add(29),

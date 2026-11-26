@@ -20,7 +20,8 @@ and refactoring tools below. Set `tool_profile = "full"` to add
 the same schemas in both profiles.
 
 Only [dispatcher mode](../advanced/worktree-service.md) exposes
-`get_workspace_status`, in both profiles. A tool can appear in the catalog even
+`get_workspace_status`, in both profiles. The HTTP dispatcher also exposes
+`open_snapshot` and `close_snapshot`. A tool can appear in the catalog even
 when the selected language server cannot perform it. Check
 [`get_tool_support`](server-control.md#get_tool_support) for provider support.
 
@@ -32,10 +33,11 @@ when the selected language server cannot perform it. Check
 | [Diagnostics and formatting](diagnostics.md) | `get_diagnostics`, `get_workspace_diagnostics`, `diagnostics_delta`, `get_cached_diagnostics`, `format_document`, `format_range`, `get_folding_ranges`, `get_selection_ranges` |
 | [Refactor](refactoring.md) | `rename_symbol`, `preview_file_move`, `get_code_actions` |
 | [Hierarchies and navigation](hierarchies.md) | `go_to_implementation`, `go_to_type_definition`, `go_to_declaration`, `get_incoming_calls`, `get_outgoing_calls`, `get_call_graph`, `prepare_type_hierarchy`, `get_supertypes`, `get_subtypes` |
+| [Review Git commits](../advanced/worktree-service.md#review-two-git-commits) | `open_snapshot`, `close_snapshot` (HTTP dispatcher only) |
 | [Manage feedback](#local-feedback) | `feedback_add`, `feedback_list`, `feedback_resolve`, `feedback_reopen` |
 | [Monitor and control servers](server-control.md) | `get_server_logs`, `get_server_messages`, `get_tool_support`, `restart_server`, `get_workspace_status` (dispatcher only) |
 
-`feedback_add` appends explicit feedback to local storage. `feedback_resolve` and `feedback_reopen` update its local resolution state. `restart_server` stops and starts language server processes. Other tools are read-only. Tools that produce edits (`rename_symbol`, `preview_file_move`, `format_document`, `format_range`, `get_code_actions`) return them without applying them.
+`feedback_add` appends explicit feedback to local storage. `feedback_resolve` and `feedback_reopen` update its local resolution state. `restart_server` stops and starts language server processes. `open_snapshot` and `close_snapshot` manage session holds and snapshot worktrees. Other tools are read-only. Tools that produce edits (`rename_symbol`, `preview_file_move`, `format_document`, `format_range`, `get_code_actions`) return them without applying them.
 
 ## Choose the smallest useful answer
 

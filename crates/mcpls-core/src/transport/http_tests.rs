@@ -14,6 +14,8 @@ use super::test_support::{
 };
 use crate::bridge::WorkspaceRoots;
 use crate::test_lsp::CapturedLogs;
+#[cfg(target_os = "linux")]
+mod git_snapshots;
 
 /// Verifies `run_http` binds successfully and accepts TCP connections.
 #[tokio::test]

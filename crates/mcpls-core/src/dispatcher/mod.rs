@@ -2,6 +2,7 @@
 
 mod discovery;
 mod profile;
+mod snapshot;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,8 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::ErrorCode;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::{Mutex, OnceCell, Semaphore};
+pub use snapshot::Owner as SnapshotOwner;
+use tokio::sync::{Mutex, Notify, OnceCell, Semaphore};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -126,7 +128,7 @@ impl DispatchError {
     }
     pub(crate) fn wire(self) -> McpError {
         let (number, retryable) = match self.code {
-            "workspace_capacity" => (-32055, true),
+            "workspace_capacity" | "snapshot_capacity" => (-32055, true),
             "workspace_invalidated" => (-32056, true),
             "workspace_unavailable" => (-32057, true),
             _ => (-32602, false),
@@ -156,10 +158,12 @@ struct Approval {
 #[derive(Clone)]
 pub struct Selection {
     identity: Identity,
+    scope: PathBuf,
     profile: PathBuf,
     config: ServerConfig,
     digest: String,
     temporary: bool,
+    snapshot: Option<Arc<snapshot::Snapshot>>,
 }
 impl Selection {
     pub(crate) fn root(&self) -> &Path {
@@ -181,6 +185,7 @@ pub struct Dispatcher {
     approvals: Vec<Approval>,
     automatic: Vec<Approval>,
     entries: Mutex<BTreeMap<PathBuf, Entry>>,
+    snapshots: snapshot::Snapshots,
     starts: Arc<Semaphore>,
     stop: CancellationToken,
 }
@@ -208,6 +213,8 @@ pub struct Resident {
     sweep: StdMutex<Option<crate::runtime::disk_sweep::DiskSweepHandle>>,
     tasks: StdMutex<Vec<JoinHandle<()>>>,
     active: AtomicUsize,
+    released: Notify,
+    close_listeners: CancellationToken,
     activity: StdMutex<Option<(Instant, String)>>,
     invalid: CancellationToken,
     cleaned: CancellationToken,
@@ -234,20 +241,26 @@ impl CallTargetWorkspace {
     }
 
     pub(crate) async fn admits(&self, path: &Path) -> bool {
-        self.dispatcher
-            .inspect_selection(path, false, false)
-            .await
-            .is_ok_and(|selection| {
-                selection.identity == self.resident.selection.identity
-                    && selection.digest == self.resident.selection.digest
-            })
+        let selection = if let Some(snapshot) = &self.resident.selection.snapshot {
+            self.dispatcher
+                .inspect_snapshot(snapshot.clone(), path, false)
+                .await
+        } else {
+            self.dispatcher.inspect_selection(path, false, false).await
+        };
+        selection.is_ok_and(|selection| {
+            selection.identity == self.resident.selection.identity
+                && selection.digest == self.resident.selection.digest
+        })
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
         self.resident.touch();
-        self.resident.active.fetch_sub(1, Ordering::AcqRel);
+        if self.resident.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+            self.resident.released.notify_one();
+        }
     }
 }
 
@@ -441,12 +454,28 @@ impl Dispatcher {
             approvals,
             automatic,
             entries: Mutex::new(BTreeMap::new()),
+            snapshots: snapshot::Snapshots::default(),
             stop: CancellationToken::new(),
         }))
     }
 
+    fn inspect_source_path(
+        &self,
+        path: &Path,
+        directory: bool,
+    ) -> Result<(PathBuf, Option<Identity>)> {
+        if self.is_snapshot_path(path) {
+            return Err(DispatchError::not_approved(path));
+        }
+        let result = discovery::inspect(path, directory)?;
+        if self.is_snapshot_path(&result.0) {
+            return Err(DispatchError::not_approved(path));
+        }
+        Ok(result)
+    }
+
     fn discover(&self, path: &Path, directory: bool) -> Result<Selection> {
-        let (canonical, git_identity) = discovery::inspect(path, directory)?;
+        let (canonical, git_identity) = self.inspect_source_path(path, directory)?;
         // Explicit approvals keep their existing Git/non-Git priority and fail closed.
         let explicit = git_identity.as_ref().map_or_else(
             || {
@@ -476,10 +505,12 @@ impl Dispatcher {
             let (config, digest) = self.read_profile(approval, &identity.root, false)?;
             return Ok(Selection {
                 identity,
+                scope: approval.root.clone(),
                 profile: approval.profile.clone(),
                 config,
                 digest,
                 temporary: false,
+                snapshot: None,
             });
         }
         let approval = self
@@ -535,10 +566,12 @@ impl Dispatcher {
         let (config, digest) = self.read_profile(approval, &identity.root, true)?;
         Ok(Selection {
             identity,
+            scope: approval.root.clone(),
             profile: approval.profile.clone(),
             config,
             digest,
             temporary: true,
+            snapshot: None,
         })
     }
 
@@ -609,7 +642,9 @@ impl Dispatcher {
                 .await
                 .values()
                 .filter_map(|entry| entry.resident.clone())
-                .filter(|resident| path.starts_with(resident.root()))
+                .filter(|resident| {
+                    resident.selection.snapshot.is_none() && path.starts_with(resident.root())
+                })
                 .collect();
             for resident in residents {
                 let dispatcher = self.clone();
@@ -625,9 +660,33 @@ impl Dispatcher {
         result
     }
 
+    pub(crate) fn is_snapshot_path(&self, path: &Path) -> bool {
+        self.snapshots.owns_path(path)
+    }
+
+    pub(crate) async fn select_for(
+        self: &Arc<Self>,
+        path: PathBuf,
+        directory: bool,
+        owner: Option<&SnapshotOwner>,
+    ) -> Result<Selection> {
+        if self.is_snapshot_path(&path) {
+            self.select_snapshot(&path, directory, owner).await
+        } else {
+            self.select(path, directory).await
+        }
+    }
+
     pub(crate) async fn acquire(self: &Arc<Self>, selection: Selection) -> Result<Lease> {
         loop {
             let mut entries = self.entries.lock().await;
+            if selection
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.is_closing())
+            {
+                return Err(DispatchError::not_approved(selection.root()));
+            }
             let key = selection.identity.root.clone();
             if let Some(entry) = entries.get_mut(&key)
                 && let Some(resident) = &entry.resident
@@ -687,6 +746,8 @@ impl Dispatcher {
                 sweep: StdMutex::new(None),
                 tasks: StdMutex::new(Vec::new()),
                 active: AtomicUsize::new(1),
+                released: Notify::new(),
+                close_listeners: CancellationToken::new(),
                 activity: StdMutex::new(None),
                 invalid: CancellationToken::new(),
                 cleaned: CancellationToken::new(),
@@ -706,10 +767,13 @@ impl Dispatcher {
     }
 
     pub(crate) async fn validate(self: &Arc<Self>, resident: &Arc<Resident>) -> Result<()> {
-        match self
-            .select(resident.selection.identity.root.clone(), true)
-            .await
-        {
+        let selection = if let Some(snapshot) = &resident.selection.snapshot {
+            self.inspect_snapshot(snapshot.clone(), resident.root(), true)
+                .await
+        } else {
+            self.select(resident.root().to_path_buf(), true).await
+        };
+        match selection {
             Ok(selection)
                 if selection.identity == resident.selection.identity
                     && selection.digest == resident.selection.digest
@@ -750,7 +814,7 @@ impl Dispatcher {
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, resident))
         {
-            if entry.selection.temporary {
+            if entry.selection.temporary || entry.selection.snapshot.is_some() {
                 entries.remove(resident.root());
             } else {
                 entry.resident = None;
@@ -766,6 +830,9 @@ impl Dispatcher {
                 let listed = crate::on_blocking_pool(move || discovery::worktrees(&common)).await;
                 if let Ok(Ok(listed)) = listed {
                     for path in listed {
+                        if self.is_snapshot_path(&path) {
+                            continue;
+                        }
                         if let Ok(selection) = self.select(path, true).await
                             && !selection.temporary
                         {
@@ -818,8 +885,27 @@ impl Dispatcher {
         }
     }
 
+    async fn drain_snapshot(&self, root: &Path) {
+        let resident = self
+            .entries
+            .lock()
+            .await
+            .get(root)
+            .and_then(|entry| entry.resident.clone());
+        if let Some(resident) = resident {
+            resident.close_listeners.cancel();
+            while resident.active.load(Ordering::Acquire) != 0 {
+                resident.released.notified().await;
+            }
+            resident.retire();
+            resident.cleaned.cancelled().await;
+            self.remove_cleaned(&resident).await;
+        }
+    }
+
     pub(crate) async fn shutdown(&self) {
         self.stop.cancel();
+        self.stop_snapshots().await;
         let residents: Vec<_> = self
             .entries
             .lock()
@@ -835,7 +921,10 @@ impl Dispatcher {
         }
     }
 
-    pub(crate) async fn resource_paths(self: &Arc<Self>) -> (Vec<PathBuf>, String) {
+    pub(crate) async fn resource_paths(
+        self: &Arc<Self>,
+        owner: Option<&SnapshotOwner>,
+    ) -> (Vec<PathBuf>, String) {
         let residents: Vec<_> = self
             .entries
             .lock()
@@ -846,7 +935,8 @@ impl Dispatcher {
         let mut paths = Vec::new();
         let mut generations = Vec::new();
         for resident in residents {
-            if self.validate(&resident).await.is_ok()
+            if snapshot::Snapshots::visible(&resident.selection, owner)
+                && self.validate(&resident).await.is_ok()
                 && let Some(runtime) = resident.runtime.get()
             {
                 paths.extend(runtime.translator.open_document_paths());
@@ -861,12 +951,20 @@ impl Dispatcher {
             format!("{:x}", Sha256::digest(generations.join(":"))),
         )
     }
-    pub(crate) async fn existing(&self, generation: &str) -> Result<Lease> {
+    pub(crate) async fn existing(
+        &self,
+        generation: &str,
+        owner: Option<&SnapshotOwner>,
+    ) -> Result<Lease> {
         let entries = self.entries.lock().await;
         let resident = entries
             .values()
             .filter_map(|e| e.resident.as_ref())
-            .find(|r| r.generation == generation && !r.invalid.is_cancelled())
+            .find(|r| {
+                r.generation == generation
+                    && !r.invalid.is_cancelled()
+                    && snapshot::Snapshots::visible(&r.selection, owner)
+            })
             .cloned()
             .ok_or_else(DispatchError::stale)?;
         resident.active.fetch_add(1, Ordering::AcqRel);
@@ -909,12 +1007,17 @@ impl Dispatcher {
             .collect()
     }
 
-    pub(crate) async fn status(self: &Arc<Self>, path: Option<PathBuf>) -> Result<Value> {
+    pub(crate) async fn status(
+        self: &Arc<Self>,
+        path: Option<PathBuf>,
+        owner: Option<&SnapshotOwner>,
+    ) -> Result<Value> {
         let selected = if let Some(path) = path {
-            let selection = self.select(path, true).await?;
+            let selection = self.select_for(path, true, owner).await?;
             let key = selection.identity.root.clone();
             let mut entries = self.entries.lock().await;
-            if selection.temporary && !entries.contains_key(&key) {
+            if (selection.temporary || selection.snapshot.is_some()) && !entries.contains_key(&key)
+            {
                 drop(entries);
                 let workspace = workspace_status(selection, None).await;
                 return Ok(self.status_response(&[workspace]));
@@ -938,10 +1041,10 @@ impl Dispatcher {
         let snapshot: Vec<_> = {
             let entries = self.entries.lock().await;
             let mut snapshot = Vec::new();
-            for (_, entry) in entries
-                .iter()
-                .filter(|(path, _)| selected.as_ref().is_none_or(|key| key == *path))
-            {
+            for (_, entry) in entries.iter().filter(|(path, entry)| {
+                selected.as_ref().is_none_or(|key| key == *path)
+                    && snapshot::Snapshots::visible(&entry.selection, owner)
+            }) {
                 if let Some(resident) = &entry.resident {
                     snapshot.push((resident.selection.clone(), Some(resident.clone())));
                     if resident.selection.identity != entry.selection.identity
@@ -971,7 +1074,7 @@ impl Dispatcher {
     }
 
     fn status_response(&self, workspaces: &[Value]) -> Value {
-        json!({"mode":"dispatcher","limits":{"max_resident_workspaces":self.config.max_resident_workspaces,"max_concurrent_starts":self.config.max_concurrent_starts,"idle_timeout_seconds":self.config.idle_timeout_seconds,"reconcile_interval_seconds":self.config.reconcile_interval_seconds},"workspaces":workspaces})
+        json!({"mode":"dispatcher","limits":{"max_resident_workspaces":self.config.max_resident_workspaces,"max_open_snapshots":self.config.max_open_snapshots,"max_concurrent_starts":self.config.max_concurrent_starts,"idle_timeout_seconds":self.config.idle_timeout_seconds,"reconcile_interval_seconds":self.config.reconcile_interval_seconds},"workspaces":workspaces})
     }
 }
 
@@ -1149,6 +1252,12 @@ impl Resident {
     pub(crate) fn root(&self) -> &Path {
         &self.selection.identity.root
     }
+    pub(crate) fn snapshot_root(&self) -> Option<&Path> {
+        self.selection.snapshot.as_ref().map(|_| self.root())
+    }
+    pub(crate) fn listen_closed(&self) -> CancellationToken {
+        self.close_listeners.clone()
+    }
     pub(crate) fn incarnation(&self, server: &crate::config::ServerId) -> Option<String> {
         self.runtime
             .get()?
@@ -1157,6 +1266,21 @@ impl Resident {
             .filter(|(alive, _)| *alive)
             .map(|(_, incarnation)| incarnation)
     }
+    fn execution_boundary(&self, dispatcher: &Dispatcher) -> Vec<PathBuf> {
+        let mut boundary = if self.selection.temporary {
+            dispatcher.automatic_parent_roots()
+        } else {
+            vec![self.root().to_path_buf()]
+        };
+        if let Some(snapshot) = &self.selection.snapshot {
+            boundary.push(snapshot.checkout().to_path_buf());
+            if !self.selection.temporary {
+                boundary.push(self.selection.scope.clone());
+            }
+        }
+        boundary
+    }
+
     pub(crate) async fn prepare(
         self: &Arc<Self>,
         dispatcher: &Arc<Dispatcher>,
@@ -1169,11 +1293,7 @@ impl Resident {
                         server.heuristics = None;
                     }
                 }
-                let execution_boundary = if self.selection.temporary {
-                    dispatcher.automatic_parent_roots()
-                } else {
-                    vec![self.selection.identity.root.clone()]
-                };
+                let execution_boundary = self.execution_boundary(dispatcher);
                 let mut runtime =
                     WorkspaceRuntime::prepare_scoped(&config, Some(execution_boundary))
                         .await

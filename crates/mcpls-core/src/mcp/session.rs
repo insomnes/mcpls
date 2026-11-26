@@ -928,6 +928,34 @@ impl SessionHandle {
         self.handshake.load(Ordering::Acquire)
     }
 
+    pub(crate) fn established_http(&self, context: &RequestContext<RoleServer>) -> bool {
+        #[cfg(feature = "transport-http")]
+        {
+            self.handshake.load(Ordering::Acquire)
+                && context
+                    .extensions
+                    .get::<axum::http::request::Parts>()
+                    .is_some()
+                && !is_stateless_http_request(&context.extensions, &context.meta)
+        }
+        #[cfg(not(feature = "transport-http"))]
+        {
+            let _ = context;
+            false
+        }
+    }
+
+    pub(crate) fn release_with_snapshot(&self, released: CancellationToken) {
+        let state = Arc::downgrade(&self.state);
+        tokio::spawn(async move {
+            released.cancelled().await;
+            if let Some(state) = state.upgrade() {
+                let _mutation = state.subscription_mutations.lock().await;
+                state.subs.clear().await;
+            }
+        });
+    }
+
     /// A handle for a new session sharing this one's registry.
     pub(crate) fn sibling(&self) -> Self {
         Self::new(self.registry.clone())

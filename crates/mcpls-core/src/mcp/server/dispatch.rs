@@ -152,7 +152,9 @@ pub(super) fn shape_workspace_schemas(router: &mut ToolRouter<McplsServer>) {
 }
 
 impl McplsServer {
-    fn require_dispatcher(&self) -> Result<&Arc<crate::dispatcher::Dispatcher>, McpError> {
+    pub(super) fn require_dispatcher(
+        &self,
+    ) -> Result<&Arc<crate::dispatcher::Dispatcher>, McpError> {
         self.dispatcher
             .as_ref()
             .ok_or_else(|| McpError::invalid_params("dispatcher mode is disabled", None))
@@ -282,10 +284,15 @@ impl McplsServer {
                 .await;
         }
         let name = self.unprefixed(&request.name).to_string();
-        // Feedback is process-local: do not select or acquire a workspace runtime.
+        // Local tools manage their own state without starting an analyzer.
         if matches!(
             name.as_str(),
-            "feedback_add" | "feedback_list" | "feedback_resolve" | "feedback_reopen"
+            "feedback_add"
+                | "feedback_list"
+                | "feedback_resolve"
+                | "feedback_reopen"
+                | "open_snapshot"
+                | "close_snapshot"
         ) {
             return self
                 .tool_router
@@ -826,7 +833,7 @@ impl McplsServer {
         };
         let (lease, origin) = if let Some((generation, origin, incarnation)) = continuation {
             let lease = dispatcher
-                .existing(&generation)
+                .existing(&generation, self.snapshot_owner.as_ref())
                 .await
                 .map_err(DispatchError::wire)?;
             crate::usage::observe_selection(lease.resident.root());
@@ -841,12 +848,12 @@ impl McplsServer {
         } else {
             let selection = if let Some(file) = file {
                 let selected = dispatcher
-                    .select(file.clone(), false)
+                    .select_for(file.clone(), false, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?;
                 if let Some(workspace) = workspace {
                     let other = dispatcher
-                        .select(workspace.clone(), true)
+                        .select_for(workspace.clone(), true, self.snapshot_owner.as_ref())
                         .await
                         .map_err(DispatchError::wire)?;
                     if selected.root() != other.root() {
@@ -860,7 +867,7 @@ impl McplsServer {
                     let (parent, _) = file_move_parent(destination)
                         .map_err(|_| DispatchError::invalid(destination).wire())?;
                     let other = dispatcher
-                        .select(parent.to_path_buf(), true)
+                        .select_for(parent.to_path_buf(), true, self.snapshot_owner.as_ref())
                         .await
                         .map_err(DispatchError::wire)?;
                     if !selected.same_workspace(&other) {
@@ -873,7 +880,7 @@ impl McplsServer {
                 selected
             } else if let Some(workspace) = workspace {
                 dispatcher
-                    .select(workspace.clone(), true)
+                    .select_for(workspace.clone(), true, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?
             } else {
@@ -963,7 +970,20 @@ impl McplsServer {
         }
         let invalidations = runtimes
             .values()
-            .map(|(lease, _, _)| Box::pin(lease.resident.cancel().cancelled_owned()))
+            .flat_map(|(lease, _, _)| {
+                let resident = &lease.resident;
+                let hold = resident.snapshot_root().map(|root| {
+                    self.snapshot_hold(root).unwrap_or_else(|| {
+                        let closed = tokio_util::sync::CancellationToken::new();
+                        closed.cancel();
+                        closed
+                    })
+                });
+                [resident.cancel(), resident.listen_closed()]
+                    .into_iter()
+                    .chain(hold)
+                    .map(|token| Box::pin(token.cancelled_owned()))
+            })
             .collect::<Vec<_>>();
         let result = tokio::select! {
             ()=context.cancelled()=>Ok(()),
@@ -981,7 +1001,11 @@ impl McplsServer {
         let path = parse_uri(uri).map_err(|e| self.render_error(e.into()))?;
         let dispatcher = self.require_dispatcher()?;
         let selection = dispatcher
-            .select(path.as_path().to_path_buf(), false)
+            .select_for(
+                path.as_path().to_path_buf(),
+                false,
+                self.snapshot_owner.as_ref(),
+            )
             .await
             .map_err(DispatchError::wire)?;
         let lease = dispatcher
@@ -1011,9 +1035,22 @@ impl McplsServer {
         Ok((lease, server, resolved))
     }
 
+    pub(super) fn snapshot_hold(&self, root: &Path) -> Option<tokio_util::sync::CancellationToken> {
+        self.snapshot_owner.as_ref()?.hold_token(root)
+    }
+
     pub(super) async fn runtime_session(&self, lease: &Lease) -> Result<Arc<Self>, McpError> {
         let mut sessions = self.workspace_sessions.lock().await;
-        if let Some(server) = sessions.get(&lease.resident.generation) {
+        let hold = lease
+            .resident
+            .snapshot_root()
+            .and_then(|root| self.snapshot_hold(root));
+        if let Some(server) = sessions.get(&lease.resident.generation)
+            && server
+                .snapshot_hold_token
+                .as_ref()
+                .is_none_or(|open| !open.is_cancelled())
+        {
             return Ok(server.clone());
         }
         let dispatcher = self.require_dispatcher()?;
@@ -1028,6 +1065,10 @@ impl McplsServer {
             .clone_from(&lease.resident.generation);
         server.completion_refs = self.completion_refs.clone();
         server.inlay_hint_refs = self.inlay_hint_refs.clone();
+        if let Some(hold) = hold {
+            server.context.session.release_with_snapshot(hold.clone());
+            server.snapshot_hold_token = Some(hold);
+        }
         let server = Arc::new(server);
         sessions.insert(lease.resident.generation.clone(), server.clone());
         drop(sessions);

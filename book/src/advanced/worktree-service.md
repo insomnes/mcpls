@@ -13,6 +13,7 @@ tool_profile = "agent"
 [dispatcher]
 enabled = true
 max_resident_workspaces = 4
+max_open_snapshots = 8
 max_concurrent_starts = 2
 idle_timeout_seconds = 600
 reconcile_interval_seconds = 30
@@ -170,6 +171,65 @@ Dispatcher mode adds `get_workspace_status` in both tool profiles. Workspace
 discovery and eviction leave the catalog fixed. Use MCP `tools/list` for the
 exact names, including any configured prefix.
 See [Tool catalog](../tools/overview.md#tool-catalog).
+
+## Review two Git commits
+
+The HTTP dispatcher exposes `open_snapshot` and `close_snapshot` in the
+`agent` and `full` profiles. Use a client with an established HTTP session
+and apply the configured tool prefix, if any.
+
+1. Call `open_snapshot` for the base commit in the approved Git project.
+
+   ```json
+   {"workspace_path":"/srv/projects/example","git_commit":"7e6eb55d0484b115f2f766e08e5a8460a42dceca"}
+   ```
+
+2. Call it again for the review commit. Save each returned `workspace_path`.
+
+   ```json
+   {"workspace_path":"/srv/projects/example","git_commit":"a86d074bdb3fd2b46c599981a78f15662cac1170"}
+   ```
+
+3. Append the source path relative to each returned directory. Call
+   `get_definition` for each resulting `file_path` using the position in that
+   revision. Use the same file paths with `get_hover` and `get_references`.
+
+   ```json
+   {"file_path":"<base workspace_path>/src/main.rs","line":9,"character":14}
+   {"file_path":"<review workspace_path>/src/main.rs","line":11,"character":14}
+   ```
+
+4. Call `close_snapshot` once for each returned workspace path when you
+   finish. Repeating a close is safe.
+
+   ```json
+   {"workspace_path":"<base workspace_path>"}
+   {"workspace_path":"<review workspace_path>"}
+   ```
+
+Use a full commit object ID from the local Git repository. An approved Git
+project keeps its LSP profile, workspace root restrictions, and execution
+policy. When you select a subproject, its directory must exist in that commit.
+Opening a snapshot creates a detached worktree. The first semantic call starts
+the applicable analyzer.
+
+Treat snapshot source files as read-only. The checkout uses committed Git
+blob bytes and permits ordinary analyzer build output. Materialization uses
+local objects and disables network fetches, checkout hooks, and external
+filters. Submodule contents are left unpopulated and Git LFS files retain
+their stored pointers. The service environment still determines analyzer
+versions and dependency resolution.
+
+Sessions that open the same repository, commit, and access scope share a
+snapshot. Reopening within a session returns the same path. The path stays
+available while a session holds it, even when idle eviction stops its analyzer.
+Closing or ending a session releases its hold. The last release drains requests
+and subscriptions, stops the analyzer, and removes the registered worktree.
+
+The `dispatcher.max_open_snapshots` setting defaults to eight per process.
+The limit includes snapshots in creation or cleanup. At capacity, reopen an
+existing snapshot or release a snapshot with `close_snapshot` before requesting
+a new commit.
 
 ## Status and lifecycle
 

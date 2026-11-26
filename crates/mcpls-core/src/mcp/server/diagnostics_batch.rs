@@ -1,6 +1,7 @@
 //! Bounded composition of the existing per-file diagnostics read.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use futures::{StreamExt, stream};
 use serde_json::{Map, Value, json};
@@ -126,8 +127,13 @@ impl McplsServer {
             let existing = selection_path(&read_path).await?;
             read_paths.push(read_path);
             if let Some(dispatcher) = &self.dispatcher {
+                let selected_path = if dispatcher.is_snapshot_path(Path::new(path)) {
+                    PathBuf::from(path)
+                } else {
+                    existing
+                };
                 let selection = dispatcher
-                    .select(existing, false)
+                    .select_for(selected_path, false, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?;
                 workspace_indices

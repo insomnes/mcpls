@@ -323,6 +323,35 @@ struct WorkspaceStatusParams {
     workspace_path: Option<PathBuf>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct OpenSnapshotParams {
+    /// Absolute path of an approved Git project.
+    workspace_path: PathBuf,
+    /// Full object ID of a commit available in the local repository.
+    git_commit: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CloseSnapshotParams {
+    /// The `workspace_path` returned by `open_snapshot`.
+    workspace_path: PathBuf,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct OpenSnapshotResult {
+    workspace_path: PathBuf,
+    git_commit: String,
+}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct CloseSnapshotResult {
+    closed: bool,
+}
+
+const SNAPSHOT_TOOLS: [&str; 2] = ["open_snapshot", "close_snapshot"];
+
 /// MCP server that exposes LSP capabilities as tools.
 ///
 /// Deliberately not `Clone` (#478): each HTTP session must get its own
@@ -336,6 +365,8 @@ struct WorkspaceStatusParams {
 pub struct McplsServer {
     diagnostics_generation: String,
     dispatcher: Option<Arc<crate::dispatcher::Dispatcher>>,
+    snapshot_owner: Option<crate::dispatcher::SnapshotOwner>,
+    snapshot_hold_token: Option<CancellationToken>,
     workspace_sessions: Mutex<std::collections::HashMap<String, Arc<Self>>>,
     hierarchy_contexts: HierarchyContexts,
     completion_refs: Arc<StdMutex<CompletionRefs>>,
@@ -789,6 +820,8 @@ impl McplsServer {
         Self {
             diagnostics_generation: crate::dispatcher::opaque(),
             dispatcher: None,
+            snapshot_owner: None,
+            snapshot_hold_token: None,
             workspace_sessions: Mutex::new(std::collections::HashMap::new()),
             hierarchy_contexts: Arc::new(Mutex::new(std::collections::HashMap::new())),
             completion_refs: Arc::default(),
@@ -915,10 +948,98 @@ impl McplsServer {
             .as_ref()
             .ok_or_else(|| McpError::invalid_params("dispatcher mode is disabled", None))?;
         dispatcher
-            .status(params.workspace_path)
+            .status(params.workspace_path, self.snapshot_owner.as_ref())
             .await
             .map(Json)
             .map_err(crate::dispatcher::DispatchError::wire)
+    }
+
+    #[cfg(feature = "transport-http")]
+    pub(crate) async fn with_http_snapshots(mut self) -> Self {
+        if let Some(dispatcher) = &self.dispatcher {
+            dispatcher.prepare_snapshot_storage().await;
+            self.snapshot_owner = Some(crate::dispatcher::SnapshotOwner::new(dispatcher));
+            let mut routes = Self::declared_tool_router();
+            for name in SNAPSHOT_TOOLS {
+                if let Some(mut route) = routes.map.remove(name) {
+                    route.attr.name = Cow::Owned(prefixed_tool_name(
+                        self.context.mcp.tool_prefix.as_ref(),
+                        name,
+                    ));
+                    let output = route.attr.output_schema.get_or_insert_with(Arc::default);
+                    Arc::make_mut(output).insert("type".into(), "object".into());
+                    Arc::make_mut(&mut self.tool_router).add_route(route);
+                }
+            }
+        }
+        self
+    }
+
+    fn established_snapshot_owner(
+        &self,
+        context: &rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<&crate::dispatcher::SnapshotOwner, McpError> {
+        self.snapshot_owner
+            .as_ref()
+            .filter(|_| self.context.session.established_http(context))
+            .ok_or_else(|| {
+                McpError::invalid_request(
+                    "snapshot tools require an established HTTP session",
+                    Some(serde_json::json!({"code":"snapshot_session_required","retryable":false})),
+                )
+            })
+    }
+
+    #[tool(
+        description = "Open a full local Git commit in an approved project. Use the returned absolute workspace_path and source file paths in ordinary semantic tools. Requires an established HTTP session. Starts no language server.",
+        title = "Open Git Snapshot",
+        annotations(
+            title = "Open Git Snapshot",
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn open_snapshot(
+        &self,
+        Parameters(params): Parameters<OpenSnapshotParams>,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<OpenSnapshotResult>, McpError> {
+        let owner = self.established_snapshot_owner(&context)?;
+        let (workspace_path, git_commit) = self
+            .require_dispatcher()?
+            .open_snapshot(owner, params.workspace_path, params.git_commit)
+            .await
+            .map_err(crate::dispatcher::DispatchError::wire)?;
+        Ok(Json(OpenSnapshotResult {
+            workspace_path,
+            git_commit,
+        }))
+    }
+
+    #[tool(
+        description = "Release this session's Git snapshot using the workspace_path from open_snapshot. The last release stops its analyzer and removes the worktree. Requires an established HTTP session.",
+        title = "Close Git Snapshot",
+        annotations(
+            title = "Close Git Snapshot",
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn close_snapshot(
+        &self,
+        Parameters(params): Parameters<CloseSnapshotParams>,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<Json<CloseSnapshotResult>, McpError> {
+        let owner = self.established_snapshot_owner(&context)?;
+        self.require_dispatcher()?
+            .close_snapshot(owner, &params.workspace_path)
+            .await
+            .map_err(crate::dispatcher::DispatchError::wire)?;
+        Ok(Json(CloseSnapshotResult { closed: true }))
     }
 
     fn unprefixed<'a>(&self, name: &'a str) -> &'a str {
@@ -940,6 +1061,12 @@ impl McplsServer {
         let name = self.unprefixed(name);
         if name == "get_workspace_status" {
             return "get_workspace_status";
+        }
+        if let Some(registered) = SNAPSHOT_TOOLS
+            .into_iter()
+            .find(|registered| *registered == name)
+        {
+            return registered;
         }
         McpTool::ALL
             .into_iter()
@@ -1040,6 +1167,12 @@ impl McplsServer {
         Self {
             diagnostics_generation: self.diagnostics_generation.clone(),
             dispatcher: self.dispatcher.clone(),
+            snapshot_owner: self.snapshot_owner.as_ref().and_then(|_| {
+                self.dispatcher
+                    .as_ref()
+                    .map(crate::dispatcher::SnapshotOwner::new)
+            }),
+            snapshot_hold_token: None,
             workspace_sessions: Mutex::new(std::collections::HashMap::new()),
             hierarchy_contexts: self.hierarchy_contexts.clone(),
             completion_refs: Arc::default(),
@@ -1073,6 +1206,9 @@ impl McplsServer {
     pub(super) fn unshaped_tool_router() -> ToolRouter<Self> {
         let mut router = Self::declared_tool_router();
         router.map.remove("get_workspace_status");
+        for name in SNAPSHOT_TOOLS {
+            router.map.remove(name);
+        }
         for route in router.map.values_mut() {
             let title = route.attr.title.clone();
             route.attr.annotations.get_or_insert_with(|| {
@@ -3254,7 +3390,9 @@ impl ServerHandler for McplsServer {
         contain_panic(
             async {
                 let (mut open_paths, generation) = if let Some(dispatcher) = &self.dispatcher {
-                    let (paths, generation) = dispatcher.resource_paths().await;
+                    let (paths, generation) = dispatcher
+                        .resource_paths(self.snapshot_owner.as_ref())
+                        .await;
                     (paths, Some(generation))
                 } else {
                     (self.context.translator.open_document_paths(), None)
@@ -3391,6 +3529,14 @@ impl ServerHandler for McplsServer {
             if let Some(dispatcher) = &self.dispatcher {
                 let (lease, server, resolved) = self.resource_session(&request.uri).await?;
                 let resident = lease.resident.clone();
+                let snapshot_hold =
+                    if let Some(root) = resident.snapshot_root() {
+                        Some(self.snapshot_hold(root).ok_or_else(|| {
+                            crate::dispatcher::DispatchError::invalid(root).wire()
+                        })?)
+                    } else {
+                        None
+                    };
                 let invalid = resident.cancel();
                 let registration = async {
                     let mut rollback = server
@@ -3400,7 +3546,12 @@ impl ServerHandler for McplsServer {
                         .validate(&resident)
                         .await
                         .map_err(crate::dispatcher::DispatchError::wire)?;
-                    if ct.is_cancelled() || peer.is_transport_closed() {
+                    if ct.is_cancelled()
+                        || peer.is_transport_closed()
+                        || snapshot_hold
+                            .as_ref()
+                            .is_some_and(CancellationToken::is_cancelled)
+                    {
                         return Err(McpError::new(
                             ErrorCode(-32800),
                             "subscription request cancelled",

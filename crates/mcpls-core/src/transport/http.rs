@@ -227,7 +227,7 @@ pub async fn serve_http(
     // `Clone` (#478) so this is the only value the factory below can build
     // new sessions from, rather than a shared instance a caller could
     // accidentally hand to multiple sessions.
-    let session_factory = session_factory(mcp_server, &cancel);
+    let session_factory = session_factory(mcp_server.with_http_snapshots().await, &cancel);
     let local_addr = listener.local_addr()?;
     let http_cfg = rmcp_service_config(local_addr, &cfg, cancel.clone());
 
