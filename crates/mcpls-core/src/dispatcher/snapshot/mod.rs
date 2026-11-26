@@ -21,7 +21,7 @@ pub(super) struct Snapshots {
 struct Record {
     snapshot: Arc<Snapshot>,
     pending: usize,
-    holders: HashMap<String, CancellationToken>,
+    holders: HashMap<String, Arc<CancellationToken>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -31,6 +31,7 @@ struct Key {
     commit: String,
     relative_root: PathBuf,
     scope: PathBuf,
+    source_execution_root: Option<PathBuf>,
     profile: PathBuf,
     digest: String,
     automatic: bool,
@@ -48,6 +49,10 @@ pub(super) struct Snapshot {
 impl Snapshot {
     pub(super) fn checkout(&self) -> &Path {
         &self.checkout
+    }
+
+    pub(super) fn source_execution_root(&self) -> Option<&Path> {
+        self.key.source_execution_root.as_deref()
     }
 
     pub(super) fn is_closing(&self) -> bool {
@@ -69,7 +74,7 @@ impl Owner {
         }
     }
 
-    pub(crate) fn hold_token(&self, root: &Path) -> Option<CancellationToken> {
+    pub(super) fn hold_token(&self, root: &Path) -> Option<Arc<CancellationToken>> {
         let dispatcher = self.dispatcher.upgrade()?;
         lock_std(&dispatcher.snapshots.records)
             .iter()
@@ -138,6 +143,7 @@ impl Drop for Reservation {
 
 impl Snapshots {
     pub(super) fn owns_path(&self, path: &Path) -> bool {
+        let path = dunce::simplified(path);
         if self
             .store
             .get()
@@ -154,6 +160,7 @@ impl Snapshots {
     }
 
     fn held_at(&self, owner: Option<&Owner>, path: &Path) -> Result<Arc<Snapshot>> {
+        let path = dunce::simplified(path);
         let owner = owner.ok_or_else(|| DispatchError::not_approved(path))?;
         lock_std(&self.records)
             .iter()
@@ -381,6 +388,7 @@ impl Dispatcher {
         if !path.is_absolute() {
             return Err(DispatchError::invalid(path));
         }
+        let path = dunce::simplified(path);
         let closed = {
             let mut records = lock_std(&self.snapshots.records);
             records
@@ -531,6 +539,12 @@ async fn source_key(
             .map_err(|_| DispatchError::not_approved(&canonical))?
             .to_path_buf()
     };
+    let source_execution_root = (!source.temporary
+        && matches!(
+            source.config.workspace_trust,
+            crate::config::WorkspaceTrust::Untrusted(_)
+        ))
+    .then(|| source.root().to_path_buf());
     Ok((
         Key {
             common: source.identity.common.ok_or_else(unavailable)?,
@@ -538,6 +552,7 @@ async fn source_key(
             commit,
             relative_root,
             scope: source.scope,
+            source_execution_root,
             profile: source.profile,
             digest: source.digest,
             automatic: source.temporary,

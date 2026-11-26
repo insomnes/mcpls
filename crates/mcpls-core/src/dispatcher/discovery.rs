@@ -59,21 +59,21 @@ pub(super) fn worktrees(common: &Path) -> Result<Vec<PathBuf>> {
         .split(|byte| *byte == 0)
         .filter_map(|field| field.strip_prefix(b"worktree "))
         .filter_map(|path| std::str::from_utf8(path).ok())
-        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .filter_map(|path| dunce::canonicalize(path).ok())
         .collect())
 }
 
 fn git_path(dir: &Path, argument: &str) -> Result<PathBuf> {
     let bytes = git(dir, &["rev-parse", "--path-format=absolute", argument])?;
     let value = String::from_utf8(bytes).map_err(|_| DispatchError::invalid(dir))?;
-    std::fs::canonicalize(value.trim_end_matches('\n')).map_err(|_| DispatchError::invalid(dir))
+    dunce::canonicalize(value.trim_end_matches('\n')).map_err(|_| DispatchError::invalid(dir))
 }
 
 pub(super) fn inspect(path: &Path, directory: bool) -> Result<(PathBuf, Option<Identity>)> {
     if !path.is_absolute() {
         return Err(DispatchError::invalid(path));
     }
-    let canonical = std::fs::canonicalize(path).map_err(|_| DispatchError::invalid(path))?;
+    let canonical = dunce::canonicalize(path).map_err(|_| DispatchError::invalid(path))?;
     let dir = if canonical.is_dir() {
         canonical.as_path()
     } else if directory {
@@ -113,7 +113,7 @@ pub(super) fn inspect(path: &Path, directory: bool) -> Result<(PathBuf, Option<I
         .any(|entry| {
             String::from_utf8(entry.to_vec())
                 .ok()
-                .and_then(|s| std::fs::canonicalize(s).ok())
+                .and_then(|s| dunce::canonicalize(s).ok())
                 .as_ref()
                 == Some(&root)
         });

@@ -366,8 +366,8 @@ pub struct McplsServer {
     diagnostics_generation: String,
     dispatcher: Option<Arc<crate::dispatcher::Dispatcher>>,
     snapshot_owner: Option<crate::dispatcher::SnapshotOwner>,
-    snapshot_hold_token: Option<CancellationToken>,
-    workspace_sessions: Mutex<std::collections::HashMap<String, Arc<Self>>>,
+    snapshot_hold_token: Option<Arc<CancellationToken>>,
+    workspace_sessions: Arc<Mutex<std::collections::HashMap<String, Arc<Self>>>>,
     hierarchy_contexts: HierarchyContexts,
     completion_refs: Arc<StdMutex<CompletionRefs>>,
     inlay_hint_refs: Arc<StdMutex<InlayHintRefs>>,
@@ -822,7 +822,7 @@ impl McplsServer {
             dispatcher: None,
             snapshot_owner: None,
             snapshot_hold_token: None,
-            workspace_sessions: Mutex::new(std::collections::HashMap::new()),
+            workspace_sessions: Arc::default(),
             hierarchy_contexts: Arc::new(Mutex::new(std::collections::HashMap::new())),
             completion_refs: Arc::default(),
             inlay_hint_refs: Arc::default(),
@@ -1039,6 +1039,7 @@ impl McplsServer {
             .close_snapshot(owner, &params.workspace_path)
             .await
             .map_err(crate::dispatcher::DispatchError::wire)?;
+        self.clear_released_snapshot_subscriptions().await;
         Ok(Json(CloseSnapshotResult { closed: true }))
     }
 
@@ -1173,7 +1174,7 @@ impl McplsServer {
                     .map(crate::dispatcher::SnapshotOwner::new)
             }),
             snapshot_hold_token: None,
-            workspace_sessions: Mutex::new(std::collections::HashMap::new()),
+            workspace_sessions: Arc::default(),
             hierarchy_contexts: self.hierarchy_contexts.clone(),
             completion_refs: Arc::default(),
             inlay_hint_refs: Arc::default(),
@@ -3529,14 +3530,17 @@ impl ServerHandler for McplsServer {
             if let Some(dispatcher) = &self.dispatcher {
                 let (lease, server, resolved) = self.resource_session(&request.uri).await?;
                 let resident = lease.resident.clone();
-                let snapshot_hold =
-                    if let Some(root) = resident.snapshot_root() {
-                        Some(self.snapshot_hold(root).ok_or_else(|| {
-                            crate::dispatcher::DispatchError::invalid(root).wire()
-                        })?)
-                    } else {
-                        None
-                    };
+                let snapshot_hold = lease.snapshot_hold.clone();
+                if snapshot_hold
+                    .as_ref()
+                    .is_some_and(|hold| hold.is_cancelled())
+                {
+                    return Err(McpError::new(
+                        ErrorCode(-32800),
+                        "subscription request cancelled",
+                        None,
+                    ));
+                }
                 let invalid = resident.cancel();
                 let registration = async {
                     let mut rollback = server
@@ -3550,7 +3554,7 @@ impl ServerHandler for McplsServer {
                         || peer.is_transport_closed()
                         || snapshot_hold
                             .as_ref()
-                            .is_some_and(CancellationToken::is_cancelled)
+                            .is_some_and(|hold| hold.is_cancelled())
                     {
                         return Err(McpError::new(
                             ErrorCode(-32800),

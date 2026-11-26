@@ -223,6 +223,7 @@ pub struct Resident {
 
 pub struct Lease {
     pub(crate) resident: Arc<Resident>,
+    pub(crate) snapshot_hold: Option<Arc<CancellationToken>>,
 }
 
 /// Read-only routing check for source targets from an active tool request.
@@ -303,7 +304,7 @@ pub fn config_is_inside_workspace(source: &Path, config: &DispatcherConfig) -> R
     }
     for entry in &config.auto_workspaces {
         let root =
-            std::fs::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
+            dunce::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
         if canonical.starts_with(root) {
             return Ok(true);
         }
@@ -335,7 +336,7 @@ fn automatic_approvals(config: &DispatcherConfig) -> Result<Vec<Approval>> {
             return Err(DispatchError::invalid(&entry.path));
         }
         let root =
-            std::fs::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
+            dunce::canonicalize(&entry.path).map_err(|_| DispatchError::invalid(&entry.path))?;
         if !root.is_dir() {
             return Err(DispatchError::invalid(&entry.path));
         }
@@ -603,6 +604,7 @@ impl Dispatcher {
         if selection.temporary {
             let canonical = tokio::fs::canonicalize(path)
                 .await
+                .map(|path| dunce::simplified(&path).to_path_buf())
                 .map_err(|_| DispatchError::invalid(path))?;
             let explicit = self.entries.lock().await.values().any(|entry| {
                 !entry.selection.temporary && canonical.starts_with(entry.selection.root())
@@ -677,13 +679,35 @@ impl Dispatcher {
         }
     }
 
-    pub(crate) async fn acquire(self: &Arc<Self>, selection: Selection) -> Result<Lease> {
+    fn snapshot_hold(
+        selection: &Selection,
+        owner: Option<&SnapshotOwner>,
+    ) -> Result<Option<Arc<CancellationToken>>> {
+        if selection.snapshot.is_some() {
+            owner
+                .and_then(|owner| owner.hold_token(selection.root()))
+                .map(Some)
+                .ok_or_else(|| DispatchError::not_approved(selection.root()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub(crate) async fn acquire(
+        self: &Arc<Self>,
+        selection: Selection,
+        owner: Option<&SnapshotOwner>,
+    ) -> Result<Lease> {
+        let snapshot_hold = Self::snapshot_hold(&selection, owner)?;
         loop {
             let mut entries = self.entries.lock().await;
             if selection
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.is_closing())
+                || snapshot_hold
+                    .as_ref()
+                    .is_some_and(|hold| hold.is_cancelled())
             {
                 return Err(DispatchError::not_approved(selection.root()));
             }
@@ -707,7 +731,10 @@ impl Dispatcher {
                 resident.touch();
                 let resident = resident.clone();
                 drop(entries);
-                return Ok(Lease { resident });
+                return Ok(Lease {
+                    resident,
+                    snapshot_hold,
+                });
             }
             let residents: Vec<_> = entries
                 .values()
@@ -762,7 +789,10 @@ impl Dispatcher {
                 },
             );
             drop(entries);
-            return Ok(Lease { resident });
+            return Ok(Lease {
+                resident,
+                snapshot_hold,
+            });
         }
     }
 
@@ -967,10 +997,15 @@ impl Dispatcher {
             })
             .cloned()
             .ok_or_else(DispatchError::stale)?;
+        let snapshot_hold =
+            Self::snapshot_hold(&resident.selection, owner).map_err(|_| DispatchError::stale())?;
         resident.active.fetch_add(1, Ordering::AcqRel);
         drop(entries);
         resident.touch();
-        Ok(Lease { resident })
+        Ok(Lease {
+            resident,
+            snapshot_hold,
+        })
     }
     fn read_profile(
         &self,
@@ -1252,9 +1287,6 @@ impl Resident {
     pub(crate) fn root(&self) -> &Path {
         &self.selection.identity.root
     }
-    pub(crate) fn snapshot_root(&self) -> Option<&Path> {
-        self.selection.snapshot.as_ref().map(|_| self.root())
-    }
     pub(crate) fn listen_closed(&self) -> CancellationToken {
         self.close_listeners.clone()
     }
@@ -1274,8 +1306,8 @@ impl Resident {
         };
         if let Some(snapshot) = &self.selection.snapshot {
             boundary.push(snapshot.checkout().to_path_buf());
-            if !self.selection.temporary {
-                boundary.push(self.selection.scope.clone());
+            if let Some(source) = snapshot.source_execution_root() {
+                boundary.push(source.to_path_buf());
             }
         }
         boundary

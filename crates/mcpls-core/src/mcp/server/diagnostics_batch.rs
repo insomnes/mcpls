@@ -121,19 +121,27 @@ impl McplsServer {
         for (index, path) in paths.iter().enumerate() {
             // Match single-file dispatch: demand and reads use the approved
             // canonical spelling, while the response preserves the input.
-            let read_path = tokio::fs::canonicalize(path)
-                .await
-                .unwrap_or_else(|_| PathBuf::from(path));
-            let existing = selection_path(&read_path).await?;
+            let read_path = tokio::fs::canonicalize(path).await.map_or_else(
+                |_| PathBuf::from(path),
+                |path| dunce::simplified(&path).to_path_buf(),
+            );
+            let original = Path::new(path);
+            // Check snapshot containment from the original spelling so a
+            // symlink cannot turn a snapshot item into an ordinary source.
+            let select_path = if self
+                .dispatcher
+                .as_ref()
+                .is_some_and(|dispatcher| dispatcher.is_snapshot_path(original))
+            {
+                original
+            } else {
+                &read_path
+            };
+            let existing = selection_path(select_path).await?;
             read_paths.push(read_path);
             if let Some(dispatcher) = &self.dispatcher {
-                let selected_path = if dispatcher.is_snapshot_path(Path::new(path)) {
-                    PathBuf::from(path)
-                } else {
-                    existing
-                };
                 let selection = dispatcher
-                    .select_for(selected_path, false, self.snapshot_owner.as_ref())
+                    .select_for(existing, false, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?;
                 workspace_indices
@@ -178,7 +186,7 @@ impl McplsServer {
         let lease = if let (Some(dispatcher), Some(selection)) = (&self.dispatcher, selected) {
             Some(
                 dispatcher
-                    .acquire(selection)
+                    .acquire(selection, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?,
             )

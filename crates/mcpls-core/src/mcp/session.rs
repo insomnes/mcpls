@@ -945,15 +945,9 @@ impl SessionHandle {
         }
     }
 
-    pub(crate) fn release_with_snapshot(&self, released: CancellationToken) {
-        let state = Arc::downgrade(&self.state);
-        tokio::spawn(async move {
-            released.cancelled().await;
-            if let Some(state) = state.upgrade() {
-                let _mutation = state.subscription_mutations.lock().await;
-                state.subs.clear().await;
-            }
-        });
+    pub(crate) async fn clear_subscriptions(&self) {
+        let _mutation = self.state.subscription_mutations.lock().await;
+        self.state.subs.clear().await;
     }
 
     /// A handle for a new session sharing this one's registry.

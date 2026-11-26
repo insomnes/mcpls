@@ -231,6 +231,22 @@ async fn closing_one_session_preserves_the_other_snapshot_hold() {
     call(&two, "get_workspace_status", close.clone())
         .await
         .unwrap();
+    let missing = snapshot.join("missing.txt");
+    let batch = call(
+        &two,
+        "get_diagnostics",
+        json!({
+            "file_paths":[snapshot.join("file.txt"), missing],
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        batch["results"][0]["file_path"],
+        json!(snapshot.join("file.txt"))
+    );
+    assert_eq!(batch["results"][1]["file_path"], json!(missing));
+    assert_eq!(batch["results"][1]["status"], "error");
     call(&two, "close_snapshot", close).await.unwrap();
     assert!(!snapshot.exists());
     assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains(snapshot.to_str().unwrap()));

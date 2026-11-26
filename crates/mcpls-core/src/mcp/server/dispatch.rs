@@ -65,7 +65,7 @@ async fn canonical_move_endpoint(path: &Path) -> Result<PathBuf, McpError> {
     let canonical = tokio::fs::canonicalize(parent)
         .await
         .map_err(|_| DispatchError::invalid(path).wire())?;
-    Ok(canonical.join(name))
+    Ok(dunce::simplified(&canonical).join(name))
 }
 
 fn hierarchy(value: &mut Value) {
@@ -490,6 +490,7 @@ impl McplsServer {
             } else {
                 tokio::fs::canonicalize(&file)
                     .await
+                    .map(|path| dunce::simplified(&path).to_path_buf())
                     .map_err(|_| DispatchError::invalid(&file).wire())?
             };
             if envelope_file.is_some() {
@@ -891,7 +892,7 @@ impl McplsServer {
             };
             (
                 dispatcher
-                    .acquire(selection)
+                    .acquire(selection, self.snapshot_owner.as_ref())
                     .await
                     .map_err(DispatchError::wire)?,
                 None,
@@ -972,13 +973,7 @@ impl McplsServer {
             .values()
             .flat_map(|(lease, _, _)| {
                 let resident = &lease.resident;
-                let hold = resident.snapshot_root().map(|root| {
-                    self.snapshot_hold(root).unwrap_or_else(|| {
-                        let closed = tokio_util::sync::CancellationToken::new();
-                        closed.cancel();
-                        closed
-                    })
-                });
+                let hold = lease.snapshot_hold.as_deref().cloned();
                 [resident.cancel(), resident.listen_closed()]
                     .into_iter()
                     .chain(hold)
@@ -1009,11 +1004,12 @@ impl McplsServer {
             .await
             .map_err(DispatchError::wire)?;
         let lease = dispatcher
-            .acquire(selection)
+            .acquire(selection, self.snapshot_owner.as_ref())
             .await
             .map_err(DispatchError::wire)?;
         let canonical = tokio::fs::canonicalize(path.as_path())
             .await
+            .map(|path| dunce::simplified(&path).to_path_buf())
             .map_err(|_| DispatchError::invalid(path.as_path()).wire())?;
         lease
             .resident
@@ -1035,44 +1031,102 @@ impl McplsServer {
         Ok((lease, server, resolved))
     }
 
-    pub(super) fn snapshot_hold(&self, root: &Path) -> Option<tokio_util::sync::CancellationToken> {
-        self.snapshot_owner.as_ref()?.hold_token(root)
-    }
-
     pub(super) async fn runtime_session(&self, lease: &Lease) -> Result<Arc<Self>, McpError> {
         let mut sessions = self.workspace_sessions.lock().await;
-        let hold = lease
-            .resident
-            .snapshot_root()
-            .and_then(|root| self.snapshot_hold(root));
-        if let Some(server) = sessions.get(&lease.resident.generation)
-            && server
+        let generation = &lease.resident.generation;
+        let hold = &lease.snapshot_hold;
+        if let Some(server) = sessions.get(generation) {
+            let same_hold = match (hold, &server.snapshot_hold_token) {
+                (Some(admitted), Some(cached)) => Arc::ptr_eq(admitted, cached),
+                (None, None) => true,
+                _ => false,
+            };
+            if same_hold && hold.as_ref().is_none_or(|hold| !hold.is_cancelled()) {
+                return Ok(server.clone());
+            }
+            if server
                 .snapshot_hold_token
                 .as_ref()
-                .is_none_or(|open| !open.is_cancelled())
-        {
-            return Ok(server.clone());
+                .is_some_and(|old| old.is_cancelled())
+            {
+                // A new hold can replace a child after close. Clear the old
+                // subscriptions before that child leaves the session map.
+                server.context.session.clear_subscriptions().await;
+            }
         }
-        let dispatcher = self.require_dispatcher()?;
         let mut server = lease
             .resident
-            .server(dispatcher)
+            .server(self.require_dispatcher()?)
             .await
             .map_err(DispatchError::wire)?
             .with_stop(self.stop.clone());
-        server
-            .diagnostics_generation
-            .clone_from(&lease.resident.generation);
+        server.diagnostics_generation.clone_from(generation);
         server.completion_refs = self.completion_refs.clone();
         server.inlay_hint_refs = self.inlay_hint_refs.clone();
-        if let Some(hold) = hold {
-            server.context.session.release_with_snapshot(hold.clone());
-            server.snapshot_hold_token = Some(hold);
-        }
+        server.snapshot_hold_token.clone_from(hold);
         let server = Arc::new(server);
-        sessions.insert(lease.resident.generation.clone(), server.clone());
+        if let Some(hold) = hold {
+            let invalid = lease.resident.cancel();
+            if hold.is_cancelled() || invalid.is_cancelled() {
+                // Requests admitted before close can finish without attaching
+                // a child session to a later hold of the same runtime.
+                return Ok(server);
+            }
+            self.reap_snapshot_session(generation.clone(), &server, hold.clone(), invalid);
+        }
+        sessions.insert(generation.clone(), server.clone());
         drop(sessions);
         Ok(server)
+    }
+
+    fn reap_snapshot_session(
+        &self,
+        generation: String,
+        server: &Arc<Self>,
+        hold: Arc<tokio_util::sync::CancellationToken>,
+        invalid: tokio_util::sync::CancellationToken,
+    ) {
+        let sessions = Arc::downgrade(&self.workspace_sessions);
+        let context = server.context.clone();
+        let server = Arc::downgrade(server);
+        tokio::spawn(async move {
+            tokio::select! {
+                () = hold.cancelled() => {},
+                () = invalid.cancelled() => {},
+            }
+            context.session.clear_subscriptions().await;
+            let Some(server) = server.upgrade() else {
+                return;
+            };
+            if let Some(sessions) = sessions.upgrade() {
+                let mut sessions = sessions.lock().await;
+                if sessions
+                    .get(&generation)
+                    .is_some_and(|cached| Arc::ptr_eq(cached, &server))
+                {
+                    sessions.remove(&generation);
+                }
+            }
+        });
+    }
+
+    pub(super) async fn clear_released_snapshot_subscriptions(&self) {
+        let sessions: Vec<_> = self
+            .workspace_sessions
+            .lock()
+            .await
+            .values()
+            .filter(|server| {
+                server
+                    .snapshot_hold_token
+                    .as_ref()
+                    .is_some_and(|hold| hold.is_cancelled())
+            })
+            .cloned()
+            .collect();
+        for server in sessions {
+            server.context.session.clear_subscriptions().await;
+        }
     }
 
     async fn bind_items(

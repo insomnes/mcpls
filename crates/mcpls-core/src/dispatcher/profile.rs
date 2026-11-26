@@ -44,7 +44,7 @@ pub(super) fn read(
             return Err(DispatchError::profile(path));
         }
         let resolved =
-            std::fs::canonicalize(root.join(relative)).map_err(|_| DispatchError::profile(path))?;
+            dunce::canonicalize(root.join(relative)).map_err(|_| DispatchError::profile(path))?;
         if !resolved.is_dir() || !resolved.starts_with(root) {
             return Err(DispatchError::profile(path));
         }
@@ -76,7 +76,7 @@ pub(super) fn read(
                     if relative.is_absolute() {
                         return Err(DispatchError::profile(path));
                     }
-                    let resolved = std::fs::canonicalize(root.join(relative))
+                    let resolved = dunce::canonicalize(root.join(relative))
                         .map_err(|_| DispatchError::profile(path))?;
                     if !resolved.starts_with(root) {
                         return Err(DispatchError::profile(path));
@@ -89,8 +89,7 @@ pub(super) fn read(
     config.workspace_trust = match &daemon.workspace_trust {
         crate::config::WorkspaceTrust::Trusted => crate::config::WorkspaceTrust::Trusted,
         crate::config::WorkspaceTrust::Untrusted(allowlist) => {
-            let canonical =
-                std::fs::canonicalize(path).map_err(|_| DispatchError::profile(path))?;
+            let canonical = dunce::canonicalize(path).map_err(|_| DispatchError::profile(path))?;
             if canonical.starts_with(root)
                 || automatic_parents
                     .iter()

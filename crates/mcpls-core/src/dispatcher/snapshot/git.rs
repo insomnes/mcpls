@@ -15,7 +15,8 @@ fn command(git_dir: &Path) -> Command {
             cmd.env_remove(key);
         }
     }
-    cmd.env("GIT_CONFIG_NOSYSTEM", "1")
+    cmd.env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", null_device())
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -125,7 +126,7 @@ pub(super) fn materialize(
 
     let entries = checked(
         command(common)
-            .args(["ls-tree", "-r", "-z", sha])
+            .args(["ls-tree", "--full-tree", "-r", "-z", sha])
             .output()?,
     )?;
     let mut child = command(common)
