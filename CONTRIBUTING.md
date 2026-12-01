@@ -10,7 +10,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 ### Prerequisites
 
-- Rust 1.99+ (Edition 2024)
+- Rust 1.100+ (Edition 2024)
 - [cargo-nextest](https://nexte.st/) for running tests: `cargo install cargo-nextest`
 - A language server for testing (e.g., rust-analyzer)
 
