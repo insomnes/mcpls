@@ -1486,7 +1486,7 @@ async fn subscribe_in_session(addr: SocketAddr, session_id: &str, uri: &str) {
 /// A subscribes to X and Y, B only to Y; X is published first, so B's
 /// first update being Y proves X never reached B.
 #[tokio::test]
-async fn test_http_sessions_receive_updates_only_for_own_subscriptions() {
+async fn test_http_replacement_preserves_subscriptions_and_other_sessions() {
     let workspace = tempfile::TempDir::new().unwrap();
     let root = dunce::canonicalize(workspace.path()).unwrap();
     let file_x = root.join("x.rs");
@@ -1507,6 +1507,9 @@ async fn test_http_sessions_receive_updates_only_for_own_subscriptions() {
     subscribe_in_session(addr, &session_a, &uri_y).await;
     subscribe_in_session(addr, &session_b, &uri_y).await;
 
+    let mut replacement_a = SseStream::open(addr, &session_a).await;
+    assert!(stream_a.ends_within(E2E_DEADLINE).await);
+
     let (tx, _cancel_tx) =
         crate::test_lsp::spawn_test_pump(registry, WorkspaceRoots::from_paths(&[root]).unwrap());
     let publish = |file: &std::path::Path| {
@@ -1521,12 +1524,10 @@ async fn test_http_sessions_receive_updates_only_for_own_subscriptions() {
     };
 
     publish(&file_x).await;
-    assert_eq!(stream_a.next_resource_update().await, uri_x);
-    // Gives a wrongly queued X time to reach B's stream before Y exists.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(replacement_a.next_resource_update().await, uri_x);
     publish(&file_y).await;
     assert_eq!(stream_b.next_resource_update().await, uri_y);
-    assert_eq!(stream_a.next_resource_update().await, uri_y);
+    assert_eq!(replacement_a.next_resource_update().await, uri_y);
 
     server_task.abort();
 }
