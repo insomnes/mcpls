@@ -1520,6 +1520,10 @@ pub struct LocationsResult {
 /// Navigation locations with optional bounded source observations.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct NavigationResult {
+    /// Base URI when at least one location uses a relative URI reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub workspace_root: Option<String>,
     /// Locations in server order, including duplicates.
     pub locations: Vec<NavigationObservation>,
     /// The server returned more locations than retained.
@@ -1612,6 +1616,7 @@ impl NavigationSource {
 impl From<LocationsResult> for NavigationResult {
     fn from(result: LocationsResult) -> Self {
         Self {
+            workspace_root: None,
             locations: result
                 .locations
                 .into_iter()
@@ -1886,6 +1891,10 @@ impl ReferenceFileSummary {
 /// A separate type from [`LocationsResult`] so the note's schema is paid for by one tool only.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReferencesResult {
+    /// Base URI when at least one location uses a relative URI reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub workspace_root: Option<String>,
     /// The provider may have answered from an incomplete workspace index.
     pub indexing_in_progress: bool,
     /// Present only in files mode; locations is empty.
@@ -2470,6 +2479,7 @@ impl ServerText for NavigationResult {
 impl ServerText for ReferencesResult {
     fn redact_server_text(&mut self, redactions: &Redactions) {
         let Self {
+            workspace_root: _,
             result,
             index_coverage: _,
             matched_count: _,

@@ -165,6 +165,10 @@ pub struct McpConfig {
     #[serde(default)]
     pub tool_profile: ToolProfile,
 
+    /// Representation of URIs returned by navigation tools.
+    #[serde(default, skip_serializing_if = "LocationFormat::is_absolute")]
+    pub location_format: LocationFormat,
+
     /// Overrides `serverInfo.title`. Omit to keep the built-in title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<McpTitle>,
@@ -187,6 +191,23 @@ pub struct McpConfig {
     /// names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_prefix: Option<ToolPrefix>,
+}
+
+/// URI format for definition, references, implementation, type definition and declaration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocationFormat {
+    /// Keep the URI reported by the language server.
+    #[default]
+    Uri,
+    /// Use a URI reference relative to one workspace root when it round-trips exactly.
+    Relative,
+}
+
+impl LocationFormat {
+    const fn is_absolute(&self) -> bool {
+        matches!(self, Self::Uri)
+    }
 }
 
 /// Static MCP tool catalog, fixed when a session starts.

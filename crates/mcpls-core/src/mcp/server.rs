@@ -10,6 +10,7 @@ mod diagnostics_batch;
 mod diagnostics_delta;
 mod dispatch;
 mod inlay_hints;
+mod locations;
 mod outline_batch;
 mod symbol_context;
 
@@ -156,7 +157,7 @@ macro_rules! name_addressing_note {
 /// Shared description of location source options.
 macro_rules! location_source_note {
     () => {
-        "context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory."
+        "context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present."
     };
 }
 
@@ -1429,7 +1430,7 @@ impl McplsServer {
                         }
                     }
                 }
-                Ok(result)
+                Ok(self.format_navigation_locations(result))
             },
         )
         .await
@@ -1437,7 +1438,7 @@ impl McplsServer {
 
     /// Find all references to a symbol.
     #[tool(
-        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. Resolve relative location URIs against workspace_root when present. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
         title = "Find References"
     )]
     async fn get_references(
@@ -1487,6 +1488,10 @@ impl McplsServer {
                         }
                     }
                 }
+                result.workspace_root = self
+                    .relativize_locations(&mut result.result.locations, |entry| {
+                        &mut entry.location.inner
+                    });
                 Ok(result)
             },
         )
@@ -2523,14 +2528,17 @@ impl McplsServer {
         self.addressed(
             target,
             AddressableTool::Implementation,
-            |file_path, position| {
-                translator.handle_implementation_with_source_context(
-                    file_path,
-                    position,
-                    context,
-                    include_source,
-                    broader_context,
-                )
+            |file_path, position| async move {
+                translator
+                    .handle_implementation_with_source_context(
+                        file_path,
+                        position,
+                        context,
+                        include_source,
+                        broader_context,
+                    )
+                    .await
+                    .map(|result| self.format_navigation_locations(result))
             },
         )
         .await
@@ -2554,14 +2562,17 @@ impl McplsServer {
         self.addressed(
             target,
             AddressableTool::TypeDefinition,
-            |file_path, position| {
-                translator.handle_type_definition_with_source_context(
-                    file_path,
-                    position,
-                    context,
-                    include_source,
-                    broader_context,
-                )
+            |file_path, position| async move {
+                translator
+                    .handle_type_definition_with_source_context(
+                        file_path,
+                        position,
+                        context,
+                        include_source,
+                        broader_context,
+                    )
+                    .await
+                    .map(|result| self.format_navigation_locations(result))
             },
         )
         .await
@@ -2597,7 +2608,8 @@ impl McplsServer {
                     include_source,
                     broader_context,
                 )
-                .await,
+                .await
+                .map(|result| self.format_navigation_locations(result)),
         )
     }
 

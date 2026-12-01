@@ -27,9 +27,14 @@ Controls the tool catalog and the text mcpls reports about itself. Every field i
 | `description` | `serverInfo.description` | The crate description | 1024 bytes |
 | `instructions` | `ServerInfo.instructions` | Built-in capability text | 4096 bytes |
 | `tool_profile` | [Tool catalog profile](../tools/overview.md#tool-catalog) (`agent` or `full`) | `agent` | — |
+| `location_format` | [URI format for navigation results](#location_format) (`uri` or `relative`) | `uri` | — |
 | `tool_prefix` | Every tool name, as `{tool_prefix}_{tool}` | No prefix | 32 bytes |
 
 Limits are in UTF-8 bytes. A whitespace-only value is rejected as empty; omit the key instead. `instructions` replaces the built-in text rather than appending to it. `tool_prefix` may contain only ASCII letters, digits, `_` and `-`, and must start and end with a letter or digit.
+
+### `location_format`
+
+Set `location_format = "relative"` under `[mcp]` to shorten eligible location URIs. The default `"uri"` preserves the full URI. In dispatcher mode, set it in the daemon configuration. See [Relative location URIs](../tools/overview.md#relative-location-uris).
 
 ## `[workspace]`
 

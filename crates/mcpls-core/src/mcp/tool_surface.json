@@ -3269,7 +3269,7 @@
   {
     "name": "get_definition",
     "title": "Go to Definition",
-    "description": "Go from a use to the symbol’s definition. Use absolute file_path with 1-based UTF-16 coordinates, symbol_name, or a portable target. include_targets:true returns reusable targets. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from a use to the symbol’s definition. Use absolute file_path with 1-based UTF-16 coordinates, symbol_name, or a portable target. include_targets:true returns reusable targets. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -3915,6 +3915,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "workspace_root": {
+          "type": "string"
         }
       },
       "required": [
@@ -7192,7 +7195,7 @@
   {
     "name": "get_references",
     "title": "Find References",
-    "description": "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+    "description": "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. Resolve relative location URIs against workspace_root when present. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -7990,6 +7993,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "workspace_root": {
+          "type": "string"
         }
       },
       "required": [
@@ -10236,7 +10242,7 @@
   {
     "name": "go_to_declaration",
     "title": "Go to Declaration",
-    "description": "Go to the symbol’s separate declaration from a position. Use absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go to the symbol’s separate declaration from a position. Use absolute file_path with 1-based UTF-16 coordinates. Some providers return the definition. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -10682,6 +10688,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "workspace_root": {
+          "type": "string"
         }
       },
       "required": [
@@ -10699,7 +10708,7 @@
   {
     "name": "go_to_implementation",
     "title": "Go to Implementation",
-    "description": "Go from a trait or interface declaration to its implementations. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from a trait or interface declaration to its implementations. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -11267,6 +11276,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "workspace_root": {
+          "type": "string"
         }
       },
       "required": [
@@ -11284,7 +11296,7 @@
   {
     "name": "go_to_type_definition",
     "title": "Go to Type Definition",
-    "description": "Go from an expression or symbol to the definition of its type. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory.",
+    "description": "Go from an expression or symbol to the definition of its type. Use absolute file_path with 1-based UTF-16 coordinates or symbol_name. context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present.",
     "inputSchema": {
       "$defs": {
         "LocationContext": {
@@ -11852,6 +11864,9 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "workspace_root": {
+          "type": "string"
         }
       },
       "required": [

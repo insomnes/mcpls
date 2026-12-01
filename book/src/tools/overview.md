@@ -127,6 +127,24 @@ These flags describe locations and position reliability. Direct call and type qu
 
 Results that depend on the server's index carry `indexing_in_progress`, which is `true` when the server was still indexing during the call, so an empty or partial answer may be incomplete.
 
+### Relative location URIs
+
+`get_definition`, `get_references`, `go_to_implementation`, `go_to_type_definition` and `go_to_declaration` return absolute URIs by default. With [`location_format = "relative"`](../reference/config.md#location_format), they can return location URIs relative to `workspace_root`.
+
+```json
+{
+  "workspace_root": "file:///work/app/",
+  "locations": [
+    { "uri": "src/parser.rs", "range": { "start": { "line": 16, "character": 5 }, "end": { "line": 16, "character": 9 } } },
+    { "uri": "file:///opt/lib/helpers.rs", "range": { "start": { "line": 3, "character": 1 }, "end": { "line": 3, "character": 6 } }, "out_of_workspace": true }
+  ]
+}
+```
+
+Resolve each relative `uri` against `workspace_root` to recover exactly the URI originally returned by the language server. The first configured root that can shorten an entry supplies the base. Locations in other roots, external locations and spellings that cannot round-trip keep their original URIs. When all locations are absolute, the result omits `workspace_root`.
+
+Portable `symbol_target.file_path` values stay absolute. References in `mode: "files"` keep their exact group URIs, absolute `file_path` values and absolute example URIs. A dispatcher uses the selected worktree or snapshot's workspace roots.
+
 ### Enclosing-symbol context
 
 `get_references`, `get_definition`, `go_to_implementation`, `go_to_type_definition`, `go_to_declaration` and `get_diagnostics` accept `context`: `"none"` (the default, no extra work) or `"enclosing_symbol"`. With the second value, each location or diagnostic gains an `enclosing_symbol` naming the innermost symbol that contains it. The five location tools also accept `"symbol_source"`, which adds the symbol's source text (see [symbol source](#symbol-source)); `get_diagnostics` accepts only the first two values.

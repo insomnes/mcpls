@@ -936,6 +936,7 @@ impl Translator {
         let file_summary =
             selection.map(|selection| selection.finish(std::mem::take(&mut locations)));
         Ok(ReferencesResult {
+            workspace_root: None,
             result: super::dto::ReferenceLocationsResult {
                 truncated: file_summary
                     .as_ref()

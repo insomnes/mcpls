@@ -13,6 +13,7 @@
 # description = "Internal LSP bridge for Acme Corp"
 # instructions = "Use get_hover before get_definition."
 # tool_prefix = "optics"
+# location_format = "uri" # Set "relative" to shorten eligible navigation URIs.
 # tool_profile = "agent" # Set "full" to add folding, selection ranges, and type preparation.
 
 # Workspace settings
