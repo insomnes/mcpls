@@ -5,8 +5,13 @@ Its Cargo package version is `0.10.0+insomnes.1`.
 
 ## Navigation and edits
 
-- `get_document_outline` filters and pages symbols within a file.
-  `get_symbol_context` returns selected sections for one symbol, such as its
+- `get_document_outline` filters and pages symbols within a file. Use
+  `file_paths` to read the first pages of up to 32 files in one approved
+  workspace with shared filters. The batch returns an outcome for each file
+  within a 128 KiB response limit. Continue a truncated outline with
+  `file_path` and that file's continuation fields.
+  [Document outlines](book/src/tools/code-intelligence.md#get_document_outline)
+- `get_symbol_context` returns selected sections for one symbol, such as its
   source, hover information, or outgoing calls. To follow a result from an
   outline, symbol search, definition, reference, or call, request
   `include_targets: true` and pass the returned `symbol_target` to
