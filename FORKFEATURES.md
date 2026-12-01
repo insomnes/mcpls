@@ -1,7 +1,8 @@
 # Fork features
 
 The `local-patches` branch builds on upstream [mcpls v0.10.0](https://github.com/bug-ops/mcpls/tree/accbb51bc2dbf4ada6b0773f34f976fd85325685).
-Its Cargo package version is `0.10.0+insomnes.1`.
+Its Cargo package version is `0.11.0+insomnes.1` and includes selected backports
+from [upstream v0.11.0](https://github.com/bug-ops/mcpls/tree/cac105cb11ab0559a75e544f0c76317b007206e0).
 See [Accepting upstream changes](UPSTREAMACCEPTANCE.md) for the fork's maintenance procedure.
 
 ## Navigation and edits

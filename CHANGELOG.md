@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0+insomnes.1]
+
+- Backport selected changes from upstream v0.11.0 onto the fork's v0.10.0 base.
 - Require Rust 1.100. Build the container binary from the project sources (#1045).
 - Validate HTTP request headers and targets. Each session keeps only its newest standalone SSE stream, with subscriptions and snapshots retained across reconnects (#1027).
 - Return ordered file operations in rename and code-action proposals. Include diagnostics from the code-action provider for quick fixes (#1027).
