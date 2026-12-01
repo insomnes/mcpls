@@ -2429,6 +2429,22 @@ impl NotificationCache {
             .map(CachedEntry::info)
     }
 
+    /// The pushed publishes `server` made for the file `uri` names, under
+    /// every spelling, each as the server sent it (at most 8, unmerged).
+    pub(crate) fn pushed_diagnostics_of(
+        &self,
+        uri: &Uri,
+        server: &ServerId,
+    ) -> Vec<DiagnosticInfo> {
+        self.source_keys(&DiagnosticsKey::of(uri))
+            .into_iter()
+            .filter(|key| key.provenance == Provenance::Pushed)
+            .filter_map(|key| self.entries.get(&key))
+            .filter(|entry| entry.owner == *server)
+            .map(CachedEntry::info)
+            .collect()
+    }
+
     /// Snapshot of every entry cached for the file `uri` names, to be
     /// [merged](DiagnosticSources::merge) after the cache lock is released.
     ///

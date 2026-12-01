@@ -790,12 +790,85 @@ pub struct DocumentChanges {
     pub edits: Option<Vec<TextEdit>>,
 }
 
+/// A proposed file operation. mcpls does not perform it.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FileOperation {
+    /// Create a file.
+    Create {
+        /// The file to create.
+        #[schemars(with = "String")]
+        uri: lsp_types::Uri,
+        /// Overwrite an existing file; wins over `ignore_if_exists`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overwrite: Option<bool>,
+        /// Do nothing if the file exists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore_if_exists: Option<bool>,
+    },
+    /// Rename or move a file or directory.
+    Rename {
+        /// The existing file.
+        #[schemars(with = "String")]
+        old_uri: lsp_types::Uri,
+        /// Its new location.
+        #[schemars(with = "String")]
+        new_uri: lsp_types::Uri,
+        /// Overwrite an existing target; wins over `ignore_if_exists`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        overwrite: Option<bool>,
+        /// Do nothing if the target exists.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore_if_exists: Option<bool>,
+    },
+    /// Delete a file or directory.
+    Delete {
+        /// The file or directory to delete.
+        #[schemars(with = "String")]
+        uri: lsp_types::Uri,
+        /// Delete a directory's content too.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recursive: Option<bool>,
+        /// Do nothing if it does not exist.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore_if_not_exists: Option<bool>,
+    },
+}
+
+/// One ordered step in a rename or code action proposal.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum WorkspaceChange {
+    /// Text edits to one document, with a preview.
+    Edit(DocumentChanges),
+    /// A file operation with a `kind` discriminator.
+    File(FileOperation),
+}
+
+impl WorkspaceChange {
+    /// Returns the text edits, when this step edits a document.
+    #[must_use]
+    pub const fn as_edit(&self) -> Option<&DocumentChanges> {
+        match self {
+            Self::Edit(document) => Some(document),
+            Self::File(_) => None,
+        }
+    }
+
+    pub(super) const fn as_edit_mut(&mut self) -> Option<&mut DocumentChanges> {
+        match self {
+            Self::Edit(document) => Some(document),
+            Self::File(_) => None,
+        }
+    }
+}
+
 /// Dependent edits proposed before a file move.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct FileMoveResult {
     /// Proposed text edits and counts of withheld entries.
     #[serde(flatten)]
-    pub edit: WorkspaceEditDescription,
+    pub edit: WorkspaceEditDescription<DocumentChanges>,
     /// Warning when any returned position could not be normalized exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions_degraded: Option<PositionDegradation>,
@@ -822,8 +895,8 @@ pub enum RenameOutcome {
     Proposed {
         /// Preparation performed before requesting edits.
         preparation: RenamePreparation,
-        /// Proposed per-document edits. mcpls does not apply them.
-        changes: Vec<DocumentChanges>,
+        /// Proposed text edits and file operations, in order.
+        changes: Vec<WorkspaceChange>,
         /// Withheld edits. A non-empty value means the proposal is incomplete.
         #[serde(default, skip_serializing_if = "DroppedEdits::is_empty")]
         dropped: DroppedEdits,
@@ -874,8 +947,7 @@ pub struct DroppedEdits {
     /// example a component over the name-length limit, or a NUL byte).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub invalid_path: usize,
-    /// `CreateFile`/`RenameFile`/`DeleteFile` document changes, which mcpls
-    /// does not translate into MCP DTOs.
+    /// File operations omitted from a file-move preview, which proposes text edits only.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unsupported_file_operation: usize,
     /// `SnippetTextEdit` entries, which mcpls does not translate since it
@@ -892,6 +964,9 @@ pub struct DroppedEdits {
     /// (#498).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub shadowed_by_changes: usize,
+    /// Entries in `changes` without a matching URI in an ordered file-operation proposal.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub shadowed: usize,
 }
 
 impl DroppedEdits {
@@ -1228,9 +1303,9 @@ pub struct CodeAction {
 
 /// Description of a workspace edit.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct WorkspaceEditDescription {
-    /// Changes to apply to documents.
-    pub changes: Vec<DocumentChanges>,
+pub struct WorkspaceEditDescription<T = WorkspaceChange> {
+    /// Changes in proposal order.
+    pub changes: Vec<T>,
     /// Entries withheld from `changes` -- see [`DroppedEdits`].
     #[serde(default, skip_serializing_if = "DroppedEdits::is_empty")]
     pub dropped: DroppedEdits,
@@ -2474,6 +2549,31 @@ impl ServerText for FileMoveResult {
     }
 }
 
+impl ServerText for FileOperation {
+    fn redact_server_text(&mut self, redactions: &Redactions) {
+        match self {
+            Self::Create { uri, .. } | Self::Delete { uri, .. } => {
+                redactions.note_payload(uri.as_ref());
+            }
+            Self::Rename {
+                old_uri, new_uri, ..
+            } => {
+                redactions.note_payload(old_uri.as_ref());
+                redactions.note_payload(new_uri.as_ref());
+            }
+        }
+    }
+}
+
+impl ServerText for WorkspaceChange {
+    fn redact_server_text(&mut self, redactions: &Redactions) {
+        match self {
+            Self::Edit(changes) => changes.redact_server_text(redactions),
+            Self::File(operation) => operation.redact_server_text(redactions),
+        }
+    }
+}
+
 impl ServerText for RenameResult {
     fn redact_server_text(&mut self, redactions: &Redactions) {
         match &mut self.outcome {
@@ -2490,7 +2590,9 @@ impl ServerText for RenameResult {
                     redactions.redact_in_place(placeholder);
                 }
                 changes.redact_server_text(redactions);
-                super::previews::limit_display(changes.iter_mut());
+                super::previews::limit_display(
+                    changes.iter_mut().filter_map(WorkspaceChange::as_edit_mut),
+                );
             }
             RenameOutcome::NotRenameable { server_message } => {
                 if let Some(message) = server_message {
@@ -2627,7 +2729,7 @@ impl ServerText for CodeAction {
     }
 }
 
-impl ServerText for WorkspaceEditDescription {
+impl<T: ServerText> ServerText for WorkspaceEditDescription<T> {
     fn redact_server_text(&mut self, redactions: &Redactions) {
         let Self {
             changes,
@@ -2664,7 +2766,8 @@ impl ServerText for CodeActionsResult {
             actions
                 .iter_mut()
                 .filter_map(|a| a.edit.as_mut())
-                .flat_map(|e| e.changes.iter_mut()),
+                .flat_map(|e| e.changes.iter_mut())
+                .filter_map(WorkspaceChange::as_edit_mut),
         );
     }
 }
@@ -3103,7 +3206,7 @@ mod tests {
                 code: Some(format!("E-{SECRET}")),
             }],
             edit: Some(WorkspaceEditDescription {
-                changes: vec![DocumentChanges {
+                changes: vec![WorkspaceChange::Edit(DocumentChanges {
                     edit_count: 1,
                     preview_source: None,
                     supplied_version: None,
@@ -3119,7 +3222,7 @@ mod tests {
                         range: range(),
                         new_text: format!("let k = \"{SECRET}\";"),
                     }]),
-                }],
+                })],
                 dropped: DroppedEdits::default(),
             }),
             command: None,
@@ -3135,7 +3238,7 @@ mod tests {
             action.diagnostics[0].code.as_deref(),
             Some("E-[redacted:API_TOKEN]")
         );
-        let changes = &action.edit.as_ref().unwrap().changes[0];
+        let changes = action.edit.as_ref().unwrap().changes[0].as_edit().unwrap();
         assert!(changes.uri.as_ref().contains(SECRET));
         assert!(changes.edits.as_ref().unwrap()[0].new_text.contains(SECRET));
     }

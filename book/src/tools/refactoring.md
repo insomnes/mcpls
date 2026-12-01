@@ -55,11 +55,40 @@ Arguments: `file_path`, `new_name`, optional `full` (default `false`), and eithe
 }
 ```
 
-Check for `dropped` before applying anything. When some edits were withheld, because they point outside every workspace root (`out_of_workspace`), name a path the filesystem rejects such as an over-long component (`invalid_path`, counted apart from `out_of_workspace`), use an edit shape mcpls does not translate, or exceed the per-file cap (`exceeds_item_cap`), the result carries a per-reason count:
+The `changes` array can also contain file operations. Inspect `kind` before reading the other fields, and apply entries in array order.
+
+| `kind` | Operation fields |
+|--------|------------------|
+| `create` | `uri`, optional `overwrite` and `ignore_if_exists` |
+| `rename` | `old_uri`, `new_uri`, optional `overwrite` and `ignore_if_exists` |
+| `delete` | `uri`, optional `recursive` and `ignore_if_not_exists` |
+
+For example, the server can propose a rename followed by edits to its imports.
+
+```json
+[
+  { "kind": "rename", "old_uri": "file:///work/app/data.ts", "new_uri": "file:///work/app/users.ts" },
+  {
+    "uri": "file:///work/app/main.ts",
+    "edit_count": 1,
+    "analysis_freshness": "unknown",
+    "preview": {
+      "status": "complete",
+      "diff": "--- observed\n+++ proposed\n@@ -1 +1 @@\n-import './data';\n+import './users';\n"
+    }
+  }
+]
+```
+
+mcpls checks both paths of a rename. It withholds steps that touch a workspace root, an ancestor of a root or a `.git` path. Each file operation counts as one item toward the result cap. mcpls leaves execution to the client.
+
+Check for `dropped` before applying anything. When some edits were withheld, because they point outside every workspace root or touch a protected path (`out_of_workspace`), name a path the filesystem rejects such as an over-long component (`invalid_path`, counted apart from `out_of_workspace`), use an edit shape mcpls does not translate, or exceed the per-file cap (`exceeds_item_cap`), the result carries a per-reason count:
 
 ```json
 { "status": "proposed", "position": { "line": 10, "character": 4 }, "preparation": { "status": "unsupported" }, "changes": [], "dropped": { "out_of_workspace": 1 } }
 ```
+
+If the server sends both forms of workspace edit, the list with file operations takes precedence. Entries omitted from the other form count toward `dropped.shadowed` when the ordered list does not name their URI.
 
 A non-empty `dropped` means the rename is incomplete even when `changes` is not empty. `dropped` is omitted when nothing was withheld. Do not apply an incomplete proposal. With `positions_degraded: "request"`, do not trust the target; with `"response"`, verify exact edit ranges against the source before applying.
 
@@ -131,6 +160,10 @@ Arguments: `file_path`, the four range fields, and optional `full` (default `fal
   "kind_filter": "quickfix"
 }
 ```
+
+The tool sends up to 64 cached diagnostics from the selected language server for the selected document. They must overlap or touch the range and match the synced version, or be unversioned. TypeScript Language Server and clangd use them to offer quick fixes. Available diagnostic `data` is retained. The cache can shorten or redact messages, which can affect fixes that use the full message.
+
+An action's `edit.changes` can contain the same [ordered file operations](#rename_symbol) as a rename proposal.
 
 Use the range of a diagnostic from `get_diagnostics`, or a range from `get_selection_ranges`. The end line must exist in the file. An action's `edit.dropped`, when present and non-empty, means some of its changes were withheld, as for renames. The list is capped; `truncated: true` means some actions, diagnostics or edits were left out.
 

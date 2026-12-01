@@ -2787,6 +2787,11 @@
               "minimum": 0,
               "type": "integer"
             },
+            "shadowed": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "shadowed_by_changes": {
               "format": "uint",
               "minimum": 0,
@@ -2830,6 +2835,98 @@
             "status"
           ],
           "type": "object"
+        },
+        "FileOperation": {
+          "oneOf": [
+            {
+              "properties": {
+                "ignore_if_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "create",
+                  "type": "string"
+                },
+                "overwrite": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "uri": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "uri"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "ignore_if_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "rename",
+                  "type": "string"
+                },
+                "new_uri": {
+                  "type": "string"
+                },
+                "old_uri": {
+                  "type": "string"
+                },
+                "overwrite": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "old_uri",
+                "new_uri"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "ignore_if_not_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "delete",
+                  "type": "string"
+                },
+                "recursive": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "uri": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "uri"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Position2D": {
           "properties": {
@@ -2950,11 +3047,21 @@
           ],
           "type": "object"
         },
+        "WorkspaceChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentChanges"
+            },
+            {
+              "$ref": "#/$defs/FileOperation"
+            }
+          ]
+        },
         "WorkspaceEditDescription": {
           "properties": {
             "changes": {
               "items": {
-                "$ref": "#/$defs/DocumentChanges"
+                "$ref": "#/$defs/WorkspaceChange"
               },
               "type": "array"
             },
@@ -12032,6 +12139,11 @@
               "minimum": 0,
               "type": "integer"
             },
+            "shadowed": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "shadowed_by_changes": {
               "format": "uint",
               "minimum": 0,
@@ -12424,6 +12536,11 @@
               "minimum": 0,
               "type": "integer"
             },
+            "shadowed": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "shadowed_by_changes": {
               "format": "uint",
               "minimum": 0,
@@ -12467,6 +12584,98 @@
             "status"
           ],
           "type": "object"
+        },
+        "FileOperation": {
+          "oneOf": [
+            {
+              "properties": {
+                "ignore_if_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "create",
+                  "type": "string"
+                },
+                "overwrite": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "uri": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "uri"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "ignore_if_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "rename",
+                  "type": "string"
+                },
+                "new_uri": {
+                  "type": "string"
+                },
+                "old_uri": {
+                  "type": "string"
+                },
+                "overwrite": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "old_uri",
+                "new_uri"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "ignore_if_not_exists": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "kind": {
+                  "const": "delete",
+                  "type": "string"
+                },
+                "recursive": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "uri": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "uri"
+              ],
+              "type": "object"
+            }
+          ]
         },
         "Position2D": {
           "properties": {
@@ -12680,6 +12889,16 @@
             "new_text"
           ],
           "type": "object"
+        },
+        "WorkspaceChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentChanges"
+            },
+            {
+              "$ref": "#/$defs/FileOperation"
+            }
+          ]
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -12688,7 +12907,7 @@
           "properties": {
             "changes": {
               "items": {
-                "$ref": "#/$defs/DocumentChanges"
+                "$ref": "#/$defs/WorkspaceChange"
               },
               "type": "array"
             },

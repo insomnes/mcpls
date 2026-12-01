@@ -919,7 +919,9 @@ impl WorkspaceRoots {
     /// must lie under a canonical root. Aliases are only a spelling aid here.
     /// A path with a name the filesystem rejects is
     /// [`EditUriVerdict::InvalidPath`], not outside the workspace.
-    /// Canonicalization runs on the blocking pool.
+    /// A workspace root, its ancestors, and paths under `.git` are protected
+    /// in both the lexical and canonical spelling. Canonicalization runs on
+    /// the blocking pool.
     pub(crate) async fn edit_uri_verdict(&self, uri: &Uri) -> EditUriVerdict {
         let Some(path) = plain_absolute_path(uri) else {
             return EditUriVerdict::OutOfWorkspace;
@@ -927,12 +929,18 @@ impl WorkspaceRoots {
         if !self.admits_with(&path, CaseRule::Exact) {
             return EditUriVerdict::OutOfWorkspace;
         }
+        let roots = self.clone();
         match tokio::task::spawn_blocking(move || {
-            canonicalize_existing_prefix(&path, &canonicalize_on_disk)
+            let canonical = canonicalize_existing_prefix(&path, &canonicalize_on_disk)?;
+            Ok::<_, Unresolved>(
+                roots.contains_canonical(&canonical)
+                    && !roots.protects_path(&path)
+                    && !roots.protects_path(&canonical),
+            )
         })
         .await
         {
-            Ok(Ok(canonical)) if self.contains_canonical(&canonical) => EditUriVerdict::Admitted,
+            Ok(Ok(true)) => EditUriVerdict::Admitted,
             Ok(Err(Unresolved::InvalidName(_))) => EditUriVerdict::InvalidPath,
             Ok(_) => EditUriVerdict::OutOfWorkspace,
             Err(error) => {
@@ -950,6 +958,20 @@ impl WorkspaceRoots {
                 EditUriVerdict::OutOfWorkspace
             }
         }
+    }
+
+    fn protects_path(&self, path: &Path) -> bool {
+        self.canonical
+            .iter()
+            .chain(self.aliases.iter())
+            .any(|root| {
+                is_within(root, path, CaseRule::LEXICAL)
+                    || strip_root(path, root, CaseRule::LEXICAL).is_some_and(|below| {
+                        below
+                            .components()
+                            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+                    })
+            })
     }
 
     /// Whether the absolute, lexically normalized `path` lies under a

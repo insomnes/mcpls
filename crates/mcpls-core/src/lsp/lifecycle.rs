@@ -1128,6 +1128,7 @@ impl LspServer {
                     version_support: Some(true),
                     diagnostics_capabilities: lsp_types::DiagnosticsCapabilities {
                         related_information: Some(true),
+                        data_support: Some(true),
                         ..Default::default()
                     },
                 }),
@@ -1183,6 +1184,15 @@ impl LspServer {
         lsp_types::WorkspaceClientCapabilities {
             workspace_folders: Some(true),
             configuration: settings.map(|_| true),
+            workspace_edit: Some(lsp_types::WorkspaceEditClientCapabilities {
+                document_changes: Some(true),
+                resource_operations: Some(vec![
+                    lsp_types::ResourceOperationKind::Create,
+                    lsp_types::ResourceOperationKind::Rename,
+                    lsp_types::ResourceOperationKind::Delete,
+                ]),
+                ..Default::default()
+            }),
             file_operations: Some(lsp_types::FileOperationClientCapabilities {
                 dynamic_registration: Some(false),
                 will_rename: Some(true),
