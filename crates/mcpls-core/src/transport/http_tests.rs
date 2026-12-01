@@ -996,6 +996,59 @@ async fn test_run_http_unknown_tool_is_in_band_invalid_params_with_http_200() {
     server_task.abort();
 }
 
+/// HTTP validation rejects ambiguous headers, an unapproved target authority
+/// and a body that rmcp cannot decode as JSON.
+#[tokio::test]
+async fn test_http_rejects_invalid_request_envelopes() {
+    let (addr, server_task) = spawn_http_server(test_server(), |cfg| cfg).await;
+    let headers =
+        "Accept: application/json, text/event-stream\r\nContent-Type: application/json\r\n";
+    let ping = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    let repeated_origin = format!("Origin: http://{addr}\r\nOrigin: http://{addr}\r\n{headers}");
+    let repeated_host = format!("Host: {addr}\r\n{headers}");
+    let forbidden = "http://example.invalid/mcp";
+
+    for (target, fields, body, status) in [
+        ("/mcp", repeated_host.as_str(), &ping[..], "400"),
+        ("/mcp", repeated_origin.as_str(), &ping[..], "400"),
+        (forbidden, headers, &ping[..], "403"),
+        ("/mcp", headers, &b"not JSON"[..], "415"),
+    ] {
+        let response = raw_http_post(addr, target, fields, body).await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{response}"
+        );
+    }
+    server_task.abort();
+}
+
+/// DELETE retires a known session and reports 404 for an absent one.
+#[tokio::test]
+async fn test_http_delete_reports_session_existence() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let (addr, server_task) = spawn_http_server(test_server(), |cfg| cfg).await;
+    let session = initialize_legacy_session(addr).await;
+    for status in ["202", "404"] {
+        let mut connection = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "DELETE /mcp HTTP/1.1\r\nHost: {addr}\r\nMcp-Session-Id: {session}\r\nConnection: close\r\n\r\n"
+        );
+        connection.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        tokio::time::timeout(E2E_DEADLINE, connection.read_to_string(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{response}"
+        );
+    }
+    server_task.abort();
+}
+
 /// #750: over HTTP an undecodable `tools/call` answers `-32602` and an unknown
 /// method `-32601`, both in-band with HTTP 200, as before the override.
 #[tokio::test]
@@ -1481,10 +1534,9 @@ async fn subscribe_in_session(addr: SocketAddr, session_id: &str, uri: &str) {
     );
 }
 
-/// #468 end to end over HTTP: each session's GET stream carries
-/// `resources/updated` only for that session's own subscriptions.
-/// A subscribes to X and Y, B only to Y; X is published first, so B's
-/// first update being Y proves X never reached B.
+/// Session A replaces its GET stream and keeps its subscriptions to X and Y.
+/// A receives both updates on the replacement. Session B keeps its original
+/// stream and receives only Y.
 #[tokio::test]
 async fn test_http_replacement_preserves_subscriptions_and_other_sessions() {
     let workspace = tempfile::TempDir::new().unwrap();

@@ -2914,6 +2914,23 @@ sleep 5
         }
 
         #[tokio::test]
+        async fn test_initialize_advertises_ordered_workspace_edits() {
+            let wire = handshake_with_settings(None).await;
+            let capabilities = &wire.initialize["params"]["capabilities"];
+            assert_eq!(
+                capabilities["workspace"]["workspaceEdit"],
+                serde_json::json!({
+                    "documentChanges": true,
+                    "resourceOperations": ["create", "rename", "delete"],
+                })
+            );
+            assert_eq!(
+                capabilities["textDocument"]["publishDiagnostics"]["dataSupport"],
+                true
+            );
+        }
+
+        #[tokio::test]
         async fn test_initialize_pushes_configured_settings_and_advertises_configuration() {
             let wire =
                 handshake_with_settings(Some(r#"{"python.analysis.typeCheckingMode": "strict"}"#))

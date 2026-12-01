@@ -2526,7 +2526,7 @@
   {
     "name": "get_code_actions",
     "title": "Code Actions",
-    "description": "Propose actions for a range in the file. Use kind_filter:quickfix for fixes. edit.changes can include file operations tagged by kind. Reject nonempty edit.dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. truncated flags omitted actions, diagnostics or edits. Analysis freshness is unknown. Run command-only actions separately.",
+    "description": "Propose actions for a range in the file. Use kind_filter:quickfix for fixes. edit.changes can include file operations tagged by kind. Reject nonempty edit.dropped and check preview.status. full:true returns exact, unredacted edits. Previews redact configured secrets. positions_degraded flags an unreliable target or inexact columns. truncated flags omitted actions, diagnostics or edits. Analysis freshness is unknown. Run command-only actions separately.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -11888,7 +11888,7 @@
   {
     "name": "rename_symbol",
     "title": "Rename Symbol",
-    "description": "Propose a rename by position or symbol_name. Ambiguous names return candidates. status:proposed carries position, preparation and ordered changes. A change with kind is a file operation. not_renameable has no edits. Reject nonempty dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. Analysis freshness is unknown.",
+    "description": "Propose a rename by position or symbol_name. Ambiguous names return candidates. Prepare when supported. status:proposed carries position, preparation and ordered changes. A change with kind is a file operation. not_renameable has no edits. Reject nonempty dropped and check preview.status. full:true returns exact, unredacted edits. Previews redact configured secrets. positions_degraded flags an unreliable target or inexact columns. Analysis freshness is unknown.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

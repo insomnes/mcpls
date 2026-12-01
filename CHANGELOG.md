@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Require Rust 1.100. Build the container binary from the project sources (#1045).
+- Validate HTTP request headers and targets. Each session keeps only its newest standalone SSE stream, with subscriptions and snapshots retained across reconnects (#1027).
+- Return ordered file operations in rename and code-action proposals. Include diagnostics from the code-action provider for quick fixes (#1027).
+- Retry references and rename when observed project loading overlaps the request. Flag possibly partial references and return a retryable error for unsettled renames (#1027, #1037).
+- Add optional workspace-relative URIs for the five navigation tools while preserving portable targets and grouped references (#1037).
+- Add `mcpls doctor` to check language-server initialization and tool coverage, including for a selected dispatcher workspace (#1037).
+
 - Declare object roots for the `get_diagnostics` and dispatcher
   `get_workspace_status` output schemas so MCP 2025 clients can discover tools.
 - Update `url` to 2.5.9 for RUSTSEC-2026-0592. Add a scoped `cargo deny`

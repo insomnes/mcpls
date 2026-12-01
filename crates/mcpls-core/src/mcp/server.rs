@@ -1664,7 +1664,7 @@ impl McplsServer {
     // read-only: returns a proposed WorkspaceEdit, does not apply it -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose a rename by position or symbol_name. Ambiguous names return candidates. status:proposed carries position, preparation and ordered changes. A change with kind is a file operation. not_renameable has no edits. Reject nonempty dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. Analysis freshness is unknown.",
+        description = "Propose a rename by position or symbol_name. Ambiguous names return candidates. Prepare when supported. status:proposed carries position, preparation and ordered changes. A change with kind is a file operation. not_renameable has no edits. Reject nonempty dropped and check preview.status. full:true returns exact, unredacted edits. Previews redact configured secrets. positions_degraded flags an unreliable target or inexact columns. Analysis freshness is unknown.",
         title = "Rename Symbol"
     )]
     async fn rename_symbol(
@@ -2062,7 +2062,7 @@ impl McplsServer {
     // read-only: returns proposed CodeAction edits, does not apply them --
     // mcpls has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose actions for a range in the file. Use kind_filter:quickfix for fixes. edit.changes can include file operations tagged by kind. Reject nonempty edit.dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. truncated flags omitted actions, diagnostics or edits. Analysis freshness is unknown. Run command-only actions separately.",
+        description = "Propose actions for a range in the file. Use kind_filter:quickfix for fixes. edit.changes can include file operations tagged by kind. Reject nonempty edit.dropped and check preview.status. full:true returns exact, unredacted edits. Previews redact configured secrets. positions_degraded flags an unreliable target or inexact columns. truncated flags omitted actions, diagnostics or edits. Analysis freshness is unknown. Run command-only actions separately.",
         title = "Code Actions"
     )]
     async fn get_code_actions(
@@ -10814,6 +10814,84 @@ sleep 0.3
                 .is_some_and(|message| message.contains("provider cancelled move")),
             "{reply}"
         );
+    }
+
+    #[rstest::rstest]
+    #[case(None, true)]
+    #[case(Some(crate::config::LocationFormat::Relative), true)]
+    #[case(Some(crate::config::LocationFormat::Relative), false)]
+    #[tokio::test]
+    async fn definition_wire_preserves_absolute_uris_or_round_trips_relative_locations(
+        #[case] location_format: Option<crate::config::LocationFormat>,
+        #[case] include_internal: bool,
+    ) {
+        use serde_json::json;
+
+        use crate::test_lsp::{read_framed_message, write_response};
+
+        let mut fixture = support_fixture(
+            vec![(
+                "rust",
+                "rust",
+                capabilities_advertising(Capability::Definition),
+            )],
+            McpConfig {
+                location_format: location_format.unwrap_or_default(),
+                ..McpConfig::default()
+            },
+        );
+        let root = dunce::canonicalize(fixture.dir.path()).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let internal_uri = url::Url::from_file_path(root.join("two words.rs")).unwrap();
+        let external_uri = url::Url::from_file_path(outside.path().join("dependency.rs")).unwrap();
+        let expected = if include_internal {
+            vec![internal_uri.as_str(), external_uri.as_str()]
+        } else {
+            vec![external_uri.as_str()]
+        };
+        let payload =
+            json!(expected.iter().map(|uri| json!({
+            "uri": uri,
+            "range": { "start": {"line":0,"character":0}, "end": {"line":0,"character":1} }
+        })).collect::<Vec<_>>());
+        let mut fake = fixture.fake_servers.pop().unwrap();
+        let responder = tokio::spawn(async move {
+            let mut reader = tokio::io::BufReader::new(&mut fake.write_stdout);
+            assert_eq!(
+                read_framed_message(&mut reader).await["method"],
+                "textDocument/didOpen"
+            );
+            let request = read_framed_message(&mut reader).await;
+            assert_eq!(request["method"], "textDocument/definition");
+            write_response(&mut fake.read_half_stdin, &request["id"], payload).await;
+        });
+
+        let response = tools_call_over_the_wire(
+            fixture.server,
+            json!({
+                "name": "get_definition",
+                "arguments": {"file_path": fixture.file, "line": 1, "character": 1}
+            }),
+        )
+        .await;
+        responder.await.unwrap();
+        let result = &response["result"]["structuredContent"];
+        let locations = result["locations"].as_array().unwrap();
+        assert_eq!(locations.len(), expected.len(), "{response}");
+        let uris: Vec<_> = locations
+            .iter()
+            .map(|item| item["uri"].as_str().unwrap())
+            .collect();
+        if location_format.is_some() && include_internal {
+            let base = url::Url::from_directory_path(&root).unwrap();
+            assert_eq!(result["workspace_root"], base.as_str());
+            assert_eq!(uris[0], "two%20words.rs");
+            assert_eq!(base.join(uris[0]).unwrap().as_str(), expected[0]);
+            assert_eq!(uris[1], expected[1]);
+        } else {
+            assert!(result.get("workspace_root").is_none(), "{result}");
+            assert_eq!(uris, expected);
+        }
     }
 
     /// One live (registered, non-dead) catch-all server per `(id, language,

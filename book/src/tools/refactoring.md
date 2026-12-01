@@ -114,7 +114,7 @@ That server must statically register `workspace/willRenameFiles` with a filter t
 
 A successful response with `changes: []` and no `dropped` means the server proposed no edits. An absent or nonmatching registration returns an unsupported-capability error.
 See [Observed-source previews](#observed-source-previews) for result fields and `full: true`.
-Check `dropped` and `positions_degraded` before using the edits.
+The preview returns dependent text edits. It counts server-proposed file operations in `dropped.unsupported_file_operation`. Other counters cover protected or out-of-workspace paths (`out_of_workspace`), invalid paths (`invalid_path`), snippet edits (`unsupported_snippet_edit`), edit limits (`exceeds_item_cap`) and text entries omitted when the changes map takes precedence (`shadowed_by_changes`). Check `dropped` and `positions_degraded` before using the proposal.
 The preview leaves both the file move and any proposed edits to the client.
 
 ## Observed-source previews
