@@ -22,7 +22,7 @@ The result has one of two `status` values:
 For a proposal, `preparation.status` is `renameable` (with `range` and optional `placeholder`), `default_behavior` (without a range), or `unsupported`.
 Both variants include `resolved_symbol` for name-addressed requests and can include `positions_degraded` warnings.
 All positions and ranges use 1-based UTF-16 columns. A request warning takes precedence over a response warning.
-Preparation rejection stops before rename. Timeout, cancellation, invalid position and other operational errors remain errors.
+Preparation rejection stops before rename. If the rename overlaps project loading, mcpls can retry once within the indexing wait budget. A proposal that remains unsettled produces a retryable `WorkspaceIndexing` error. Timeout, cancellation, invalid position and other operational errors remain errors.
 
 **Migration:** The standalone MCP `prepare_rename` tool was removed. Call `rename_symbol` once, inspect the result, then apply complete edits through the client.
 

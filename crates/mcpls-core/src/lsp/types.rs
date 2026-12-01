@@ -528,6 +528,27 @@ impl TryFrom<PublishDiagnosticsParams> for DecodedPublish {
     }
 }
 
+/// The readiness bit of the rust-analyzer server status notification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ServerStatusReading {
+    Loading,
+    Ready,
+}
+
+impl ServerStatusReading {
+    pub(crate) fn from_notification(method: &str, params: Option<&Value>) -> Option<Self> {
+        if method != "experimental/serverStatus" {
+            return None;
+        }
+        let quiescent = params?.get("quiescent")?.as_bool()?;
+        Some(if quiescent {
+            Self::Ready
+        } else {
+            Self::Loading
+        })
+    }
+}
+
 impl LspNotification {
     /// A `publishDiagnostics` for `params`, whose URI the test keeps in bound.
     #[cfg(test)]
@@ -573,6 +594,11 @@ fn decode_publish(params: Option<Value>) -> Result<DecodedPublish, LostPublish> 
     }
 }
 
+/// Maximum open progress tokens kept for one language server.
+pub(crate) const PROGRESS_OPEN_CAP: usize = 64;
+/// Maximum UTF-8 bytes retained per progress token.
+pub(crate) const PROGRESS_TOKEN_MAX_LEN: usize = 256;
+
 /// A `$/progress` notification's `value.kind`, decoded from the raw JSON
 /// payload (`ProgressParams::value` is `serde_json::Value`; `gen-lsp-types`
 /// 0.11.0 has no union type for it).
@@ -581,14 +607,14 @@ fn decode_publish(params: Option<Value>) -> Result<DecodedPublish, LostPublish> 
 /// `begin`/`end` to the lifecycle lane, drops everything else) and
 /// `bridge::indexing::IndexingTracker::observe_progress` (the settle/latch
 /// transition) -- previously each read `value["kind"]` independently, so
-/// the two could silently drift out of sync (Fix 9). No `Report` variant:
-/// a `report` frame is dropped at the transport boundary rather than
-/// classified into a variant here. A frame whose `kind` is missing,
-/// `"report"`, or anything else unrecognized parses to `None`.
+/// the two could silently drift out of sync (Fix 9). The connection-local
+/// load tracker uses `report` frames, which stay out of the lifecycle lane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressKind {
     /// A `$/progress` frame with `kind: "begin"`.
     Begin,
+    /// A `$/progress` frame with `kind: "report"`.
+    Report,
     /// A `$/progress` frame with `kind: "end"`.
     End,
 }
@@ -599,6 +625,7 @@ impl ProgressKind {
     pub fn from_value(value: &serde_json::Value) -> Option<Self> {
         match value.get("kind").and_then(Value::as_str) {
             Some("begin") => Some(Self::Begin),
+            Some("report") => Some(Self::Report),
             Some("end") => Some(Self::End),
             _ => None,
         }

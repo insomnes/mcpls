@@ -5,6 +5,7 @@ use std::path::Path;
 
 use lsp_types::FormattingOptions;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 
 use super::Translator;
 use super::diagnostics::diagnostic_to_mcp;
@@ -18,7 +19,10 @@ use super::dto::{
 use super::encoding_ctx::EncodingCtx;
 use super::kind_filter::CodeActionKindFilter;
 use super::navigation::ItemBudget;
-use super::positioned::{Positioned, budgeted, budgeted_classified, document_request};
+use super::positioned::{
+    Positioned, SettledRequest, Unsettled, budgeted, budgeted_classified, document_request,
+    workspace_indexing,
+};
 use super::previews::{Previews, suppress_degraded};
 use super::routing::{Capability, FileLocalCapability, IndexingGate, PreparedDocument};
 use crate::bridge::state::path_to_uri;
@@ -26,7 +30,7 @@ use crate::bridge::{Access, ClientPath, EditUriVerdict, WorkspaceRoots};
 use crate::config::ServerId;
 use crate::error::{Error, ErrorChain, Result, is_invalid_offset};
 use crate::escape_control;
-use crate::lsp::{LspClient, UnclassifiedError};
+use crate::lsp::{LoadBasis, LspClient, UnclassifiedError};
 use crate::redaction::Redactions;
 use crate::util::lock_std;
 
@@ -37,6 +41,25 @@ impl<R: lsp_types::Request> lsp_types::Request for EditRequest<R> {
     type Result = serde_json::Value;
     const METHOD: lsp_types::LspRequestMethod<'static> = R::METHOD;
     const MESSAGE_DIRECTION: lsp_types::MessageDirection = R::MESSAGE_DIRECTION;
+}
+
+impl SettledRequest for EditRequest<lsp_types::RenameRequest> {
+    const UNSETTLED: Unsettled = Unsettled::Fail;
+
+    fn is_empty(result: &serde_json::Value) -> bool {
+        let map_empty = result
+            .get("changes")
+            .and_then(serde_json::Value::as_object)
+            .is_none_or(|map| {
+                map.values()
+                    .all(|edits| edits.as_array().is_some_and(Vec::is_empty))
+            });
+        let list_empty = result
+            .get("documentChanges")
+            .and_then(serde_json::Value::as_array)
+            .is_none_or(Vec::is_empty);
+        map_empty && list_empty
+    }
 }
 
 fn versions(value: &serde_json::Value) -> Vec<Option<SuppliedVersion>> {
@@ -799,6 +822,7 @@ impl Translator {
         full: bool,
         positions_degraded: Option<PositionDegradation>,
     ) -> Result<RenameResult> {
+        let started = Instant::now();
         let doc = self
             .prepare_positioned_document(
                 &file_path,
@@ -841,6 +865,11 @@ impl Translator {
                     }
                     PrepareRenameOutcome::DefaultBehavior => RenamePreparation::DefaultBehavior,
                     PrepareRenameOutcome::NotRenameable { server_message } => {
+                        if self.settles(&doc).await
+                            && doc.client().load_window().is_open(LoadBasis::Active)
+                        {
+                            return Err(workspace_indexing(&doc, started));
+                        }
                         return Ok(RenameResult {
                             position: queried_position,
                             outcome: RenameOutcome::NotRenameable { server_message },
@@ -850,15 +879,18 @@ impl Translator {
                 }
             }
         };
-        let response = budgeted::<EditRequest<lsp_types::RenameRequest>>(
-            doc.client(),
-            lsp_types::RenameParams {
-                text_document_position_params: target,
-                new_name: new_name.into_string(),
-                work_done_progress_params: lsp_types::WorkDoneProgressParams::default(),
-            },
-        )
-        .await?;
+        let response = self
+            .settled_request::<EditRequest<lsp_types::RenameRequest>>(
+                &doc,
+                lsp_types::RenameParams {
+                    text_document_position_params: target,
+                    new_name: new_name.into_string(),
+                    work_done_progress_params: lsp_types::WorkDoneProgressParams::default(),
+                },
+                started,
+            )
+            .await?
+            .result;
 
         let WorkspaceEditDescription { changes, dropped } = self
             .preview_workspace_edit(response, &ctx, doc.server_id(), full, EditPurpose::Rename)

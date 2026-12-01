@@ -18,7 +18,8 @@ pub(crate) mod vetting;
 pub(crate) mod watching;
 
 pub(crate) use client::{
-    CALL_GRAPH_REQUESTS, CONTENT_MODIFIED_RETRY_METHODS, ConnectionId, UnclassifiedError,
+    CALL_GRAPH_REQUESTS, CONTENT_MODIFIED_RETRY_METHODS, ConnectionId, LoadBasis, ProgressMark,
+    UnclassifiedError,
 };
 pub use client::{LspClient, MAX_CONSECUTIVE_UNDECODABLE_FRAMES, SHUTDOWN_TIMEOUT};
 pub(crate) use env::{ManagedEnvVar, ParentEnv, process_env};

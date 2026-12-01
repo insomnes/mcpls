@@ -1886,6 +1886,8 @@ impl ReferenceFileSummary {
 /// A separate type from [`LocationsResult`] so the note's schema is paid for by one tool only.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReferencesResult {
+    /// The provider may have answered from an incomplete workspace index.
+    pub indexing_in_progress: bool,
     /// Present only in files mode; locations is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_summary: Option<ReferenceFileSummary>,
@@ -2471,6 +2473,7 @@ impl ServerText for ReferencesResult {
             result,
             index_coverage: _,
             matched_count: _,
+            indexing_in_progress: _,
             file_summary,
         } = self;
         for item in &mut result.locations {

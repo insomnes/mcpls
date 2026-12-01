@@ -874,7 +874,7 @@ impl Translator {
             ctx,
             doc,
         } = self
-            .position_request::<lsp_types::ReferencesRequest>(
+            .position_request_settled::<lsp_types::ReferencesRequest>(
                 &file_path,
                 position,
                 IndexingGate::Required(Capability::References),
@@ -884,7 +884,8 @@ impl Translator {
             )
             .await?;
 
-        let mut response = response.unwrap_or_default();
+        let indexing_in_progress = response.indexing_in_progress;
+        let mut response = response.result.unwrap_or_default();
         let index_coverage = response
             .is_empty()
             .then(|| self.index_coverage(doc.server_id()));
@@ -946,6 +947,7 @@ impl Translator {
                 enrichment: result.enrichment,
             },
             matched_count,
+            indexing_in_progress,
             index_coverage,
             file_summary,
         })

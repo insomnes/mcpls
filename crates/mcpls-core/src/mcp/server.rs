@@ -1437,7 +1437,7 @@ impl McplsServer {
 
     /// Find all references to a symbol.
     #[tool(
-        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
         title = "Find References"
     )]
     async fn get_references(

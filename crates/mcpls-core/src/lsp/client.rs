@@ -25,9 +25,12 @@ use crate::redaction::{RedactedText, Redactions};
 use crate::util::{DropCounter, MAX_ERROR_MESSAGE_CALLER_BYTES};
 
 mod cancel;
+mod load_window;
 mod notification;
 
 use cancel::{InFlightRequest, PendingRegistration, PendingRequests, Resolution};
+use load_window::LoadWindow;
+pub(crate) use load_window::{LoadBasis, ProgressMark};
 use notification::OutboundNotification;
 
 tokio::task_local! {
@@ -326,6 +329,7 @@ pub struct LspClient {
 
     /// Identity of the connection, shared by every clone.
     connection_id: ConnectionId,
+    load_window: Arc<LoadWindow>,
 }
 
 /// Identity of one client connection, and so of one server process.
@@ -361,6 +365,7 @@ impl Clone for LspClient {
             receiver_task: None,
             redactions: Arc::clone(&self.redactions),
             connection_id: self.connection_id,
+            load_window: Arc::clone(&self.load_window),
         }
     }
 }
@@ -371,6 +376,16 @@ impl Clone for LspClient {
 struct Lanes {
     notifications: NotificationSink,
     lifecycle: mpsc::Sender<LspNotification>,
+}
+
+/// State shared by both inbound paths, including shutdown drain.
+#[derive(Default)]
+struct InboundState {
+    pending_requests: PendingRequests,
+    lanes: Option<Lanes>,
+    redactions: Arc<Redactions>,
+    settings: Option<Arc<LspSettings>>,
+    load_window: Arc<LoadWindow>,
 }
 
 /// Where an inbound notification goes, with the sender that takes it; see
@@ -453,6 +468,7 @@ impl LspClient {
             receiver_task: None,
             redactions: Arc::default(),
             connection_id: ConnectionId::next(),
+            load_window: Arc::default(),
         }
     }
 
@@ -523,14 +539,18 @@ impl LspClient {
             .watching
             .as_ref()
             .map(|watching| watching.backend.clone());
+        let load_window = Arc::default();
         let receiver_task = tokio::spawn(Self::message_loop(
             transport,
             command_rx,
-            pending_requests.clone(),
             Arc::clone(&pending_failure),
-            lanes,
-            Arc::clone(&redactions),
-            Self::shared_settings(&config),
+            InboundState {
+                pending_requests: pending_requests.clone(),
+                lanes,
+                redactions: Arc::clone(&redactions),
+                settings: Self::shared_settings(&config),
+                load_window: Arc::clone(&load_window),
+            },
         ));
 
         Self {
@@ -545,12 +565,22 @@ impl LspClient {
             receiver_task: Some(receiver_task),
             redactions,
             connection_id: ConnectionId::next(),
+            load_window,
         }
     }
 
     /// The configured settings, shared with the message loop.
     fn shared_settings(config: &LspServerConfig) -> Option<Arc<LspSettings>> {
         config.settings.clone().map(Arc::new)
+    }
+
+    /// Load frames processed in response order on this connection.
+    pub(crate) fn load_window(&self) -> &LoadWindow {
+        &self.load_window
+    }
+
+    pub(crate) const fn tracks_indexing(&self) -> bool {
+        self.config.indexing.is_auto()
     }
 
     /// Identity of the connection this client and its clones talk over.
@@ -1081,11 +1111,8 @@ impl LspClient {
     async fn message_loop(
         transport: (LspTransport, LspTransportReader),
         mut command_rx: mpsc::Receiver<ClientCommand>,
-        pending_requests: PendingRequests,
         pending_failure: Arc<StdMutex<PendingFailure>>,
-        lanes: Option<Lanes>,
-        redactions: Arc<Redactions>,
-        settings: Option<Arc<LspSettings>>,
+        inbound: InboundState,
     ) -> Result<()> {
         debug!("Message loop started");
         let (mut transport, reader) = transport;
@@ -1093,16 +1120,7 @@ impl LspClient {
         let result = {
             // Aborts the reader task the instant `message_loop_inner` returns, even via `?` (#451).
             let _abort_reader_on_drop = crate::util::AbortOnDrop(&reader_handle);
-            Self::message_loop_inner(
-                &mut transport,
-                &mut msg_rx,
-                &mut command_rx,
-                &pending_requests,
-                lanes.as_ref(),
-                &redactions,
-                settings.as_deref(),
-            )
-            .await
+            Self::message_loop_inner(&mut transport, &mut msg_rx, &mut command_rx, &inbound).await
         };
         // Close the writer before waiting for reader cleanup. A canceled frame
         // must never remain available for another write on this transport.
@@ -1118,7 +1136,7 @@ impl LspClient {
         // Runs after `message_loop_inner` returns, so a response the Shutdown
         // drain (#451) already resolved is gone from the map by now -- only
         // requests with no answer get failed here (#458).
-        Self::drain_and_fail_pending(&pending_requests, &pending_failure);
+        Self::drain_and_fail_pending(&inbound.pending_requests, &pending_failure);
         if let Err(ref e) = result {
             error!(error = %e, "Message loop exiting with error");
         } else {
@@ -1180,7 +1198,13 @@ impl LspClient {
                 Route::Messages(&lanes.notifications, ServerMessage::Show(params))
             }
             LspNotification::Progress(params)
-                if crate::lsp::types::ProgressKind::from_value(&params.value).is_some() =>
+                if matches!(
+                    crate::lsp::types::ProgressKind::from_value(&params.value),
+                    Some(
+                        crate::lsp::types::ProgressKind::Begin
+                            | crate::lsp::types::ProgressKind::End
+                    )
+                ) =>
             {
                 Route::Lifecycle(&lanes.lifecycle, LspNotification::Progress(params))
             }
@@ -1236,10 +1260,7 @@ impl LspClient {
         transport: &mut LspTransport,
         msg_rx: &mut mpsc::Receiver<Result<InboundMessage>>,
         command_rx: &mut mpsc::Receiver<ClientCommand>,
-        pending_requests: &PendingRequests,
-        lanes: Option<&Lanes>,
-        redactions: &Redactions,
-        settings: Option<&LspSettings>,
+        inbound: &InboundState,
     ) -> Result<()> {
         loop {
             tokio::select! {
@@ -1290,10 +1311,7 @@ impl LspClient {
                                         Self::handle_inbound_message(
                                             transport,
                                             m,
-                                            pending_requests,
-                                            lanes,
-                                            redactions,
-                                            settings,
+                                            inbound,
                                         )
                                         .await?;
                                     }
@@ -1325,10 +1343,7 @@ impl LspClient {
                     Self::handle_inbound_message(
                         transport,
                         message,
-                        pending_requests,
-                        lanes,
-                        redactions,
-                        settings,
+                        inbound,
                     )
                     .await?;
                 }
@@ -1403,11 +1418,12 @@ impl LspClient {
     async fn handle_inbound_message(
         transport: &mut LspTransport,
         message: InboundMessage,
-        pending_requests: &PendingRequests,
-        lanes: Option<&Lanes>,
-        redactions: &Redactions,
-        settings: Option<&LspSettings>,
+        inbound: &InboundState,
     ) -> Result<()> {
+        let pending_requests = &inbound.pending_requests;
+        let lanes = inbound.lanes.as_ref();
+        let redactions = &inbound.redactions;
+        let settings = inbound.settings.as_deref();
         match message {
             InboundMessage::Response(response) => {
                 Self::complete_pending(pending_requests, response, redactions);
@@ -1482,6 +1498,7 @@ impl LspClient {
 
                 // Parse notification into typed variant
                 let mut typed = LspNotification::parse(&notification.method, notification.params);
+                inbound.load_window.observe(&typed);
                 Self::redact_notification(&mut typed, redactions);
 
                 let route = Self::route(typed, lanes);
@@ -1841,10 +1858,12 @@ mod tests {
         LspClient::handle_inbound_message(
             &mut transport,
             notification,
-            &pending,
-            Some(&lanes),
-            &redactions,
-            None,
+            &InboundState {
+                pending_requests: pending,
+                lanes: Some(lanes),
+                redactions: Arc::new(redactions),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();
@@ -2744,6 +2763,7 @@ mod tests {
             receiver_task: None,
             redactions: Arc::default(),
             connection_id: ConnectionId::next(),
+            load_window: Arc::default(),
         };
 
         let (tx1, rx1) = oneshot::channel::<Result<Value>>();
@@ -4014,10 +4034,10 @@ mod tests {
                 &mut transport,
                 &mut msg_rx,
                 &mut command_rx,
-                &pending_requests,
-                None,
-                &Redactions::default(),
-                None,
+                &InboundState {
+                    pending_requests: pending_requests.clone(),
+                    ..Default::default()
+                },
             )
             .await;
 
@@ -4051,10 +4071,10 @@ mod tests {
                 &mut transport,
                 &mut msg_rx,
                 &mut command_rx,
-                &pending_requests,
-                None,
-                &Redactions::default(),
-                None,
+                &InboundState {
+                    pending_requests: pending_requests.clone(),
+                    ..Default::default()
+                },
             )
             .await;
             assert_matches!(result, Err(Error::ServerTerminated), "got {result:?}");
@@ -4099,10 +4119,10 @@ mod tests {
                 &mut transport,
                 &mut msg_rx,
                 &mut command_rx,
-                &pending_requests,
-                None,
-                &Redactions::default(),
-                None,
+                &InboundState {
+                    pending_requests: pending_requests.clone(),
+                    ..Default::default()
+                },
             )
             .await;
 
@@ -4136,11 +4156,11 @@ mod tests {
             let result = LspClient::message_loop(
                 (transport, reader),
                 command_rx,
-                pending_requests.clone(),
                 Arc::default(),
-                None,
-                Arc::default(),
-                None,
+                InboundState {
+                    pending_requests: pending_requests.clone(),
+                    ..Default::default()
+                },
             )
             .await;
 
@@ -4188,10 +4208,10 @@ mod tests {
                 &mut transport,
                 &mut msg_rx,
                 &mut command_rx,
-                &pending_requests,
-                None,
-                &Redactions::default(),
-                None,
+                &InboundState {
+                    pending_requests: pending_requests.clone(),
+                    ..Default::default()
+                },
             )
             .await;
             assert!(inner_result.is_ok(), "got {inner_result:?}");

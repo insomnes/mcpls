@@ -37,6 +37,7 @@ pub(super) struct PreparedDocument {
     uri: lsp_types::Uri,
     path: PathBuf,
     source_revision: Option<String>,
+    progress_mark: crate::lsp::ProgressMark,
     _in_flight: InFlightGuard,
 }
 
@@ -55,6 +56,10 @@ impl PreparedDocument {
 
     pub(super) fn path(&self) -> &Path {
         &self.path
+    }
+
+    pub(super) const fn progress_mark(&self) -> crate::lsp::ProgressMark {
+        self.progress_mark
     }
 
     pub(super) const fn take_source_revision(&mut self) -> Option<String> {
@@ -1128,6 +1133,7 @@ impl Translator {
         // a *different*, unrelated document and queued its `didClose` --
         // returning early via `?` before this would lose that queued close,
         // leaving the tracker desynced from that server (#495 S5).
+        let progress_mark = client.load_window().mark();
         let request = OpenRequest::new(
             validated_path,
             &self.workspace_roots,
@@ -1153,6 +1159,7 @@ impl Translator {
             uri,
             path: validated_path.as_path().to_path_buf(),
             source_revision,
+            progress_mark,
             _in_flight: in_flight,
         })
     }

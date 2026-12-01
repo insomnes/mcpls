@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use crate::config::ServerId;
-use crate::lsp::types::ProgressKind;
+use crate::lsp::types::{
+    PROGRESS_OPEN_CAP, PROGRESS_TOKEN_MAX_LEN, ProgressKind, ServerStatusReading as StatusReading,
+};
 
 /// How a server's tracked [`IndexingState`] is reset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,15 +154,6 @@ enum TrackedIndexing {
     Signalled(Signalled),
 }
 
-/// What a `serverStatus` notification reported.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StatusReading {
-    /// `quiescent: false`: indexing is in progress.
-    Loading,
-    /// `quiescent: true`: the initial workspace load is complete.
-    Ready,
-}
-
 impl From<StatusReading> for IndexingState {
     fn from(reading: StatusReading) -> Self {
         match reading {
@@ -243,12 +236,10 @@ impl ProgressEntry {
 
 /// Custom notification method rust-analyzer uses to report workspace-load
 /// progress; requires opting in at `initialize` (see `LspServer::initialize`).
-const SERVER_STATUS_METHOD: &str = "experimental/serverStatus";
 
 /// Boolean field on a [`SERVER_STATUS_METHOD`] payload: `true` once
 /// rust-analyzer's initial workspace load is complete, `false` while it is
 /// still in progress.
-const QUIESCENT_FIELD: &str = "quiescent";
 
 /// Once a `Loading` entry has gone this long without a fresh signal, reads
 /// stop trusting it -- see [`IndexingTracker::state`].
@@ -301,30 +292,6 @@ pub const PROGRESS_SETTLE: Duration = Duration::from_secs(3);
 /// (formatting, one completion) -- crosses it.
 pub const PROGRESS_LATCH_IDLE: Duration = Duration::from_secs(30);
 
-/// Hard cap on the number of distinct tokens tracked in one server's
-/// `open` set (security HIGH).
-///
-/// 64 is far above any real server's concurrent-operation count. Bounds
-/// worst-case memory independent of eviction timing -- a server flooding
-/// many distinct never-ending tokens within a single
-/// `INDEXING_STALENESS_BOUND` window would otherwise grow `open` without
-/// limit before the time-based eviction in `observe_progress` ever gets a
-/// chance to shrink it. Once reached, `observe_progress` stops inserting
-/// and `state` fails open (`Unknown`) rather than trusting an accumulator
-/// this large.
-const PROGRESS_OPEN_CAP: usize = 64;
-
-/// Maximum accepted length, in bytes, of a `ProgressToken::String` before
-/// [`IndexingTracker::observe_progress`] rejects the frame outright
-/// (security HIGH).
-///
-/// Without this, [`PROGRESS_OPEN_CAP`] bounds token *count* but not size --
-/// a server-chosen token string is otherwise bounded only by the
-/// transport's 10 MiB `MAX_CONTENT_LENGTH`, so the count cap alone could
-/// still admit up to `PROGRESS_OPEN_CAP * 10 MiB` of retained token bytes.
-/// A few hundred bytes is far more than any real progress token needs.
-const PROGRESS_TOKEN_MAX_LEN: usize = 256;
-
 /// Everything known about one server's indexing readiness, so no per-server
 /// fact can exist without the others.
 #[derive(Debug, Default)]
@@ -374,7 +341,7 @@ impl IndexingTracker {
         self.servers.entry(server_id).or_default().policy = policy;
     }
 
-    fn is_disabled(&self, server_id: &ServerId) -> bool {
+    pub(crate) fn is_disabled(&self, server_id: &ServerId) -> bool {
         self.servers
             .get(server_id)
             .is_some_and(ServerIndexing::is_disabled)
@@ -406,13 +373,7 @@ impl IndexingTracker {
         if self.is_disabled(server_id) {
             return;
         }
-        if method != SERVER_STATUS_METHOD {
-            return;
-        }
-        let Some(quiescent) = params
-            .and_then(|p| p.get(QUIESCENT_FIELD))
-            .and_then(serde_json::Value::as_bool)
-        else {
+        let Some(reading) = StatusReading::from_notification(method, params) else {
             return;
         };
 
@@ -431,11 +392,7 @@ impl IndexingTracker {
         server.seen = Some(IndexingSignalSource::ServerStatus);
         server.log_wait_ended(server_id);
         server.tracked = Some(TrackedIndexing::Signalled(Signalled::ServerStatus {
-            reading: if quiescent {
-                StatusReading::Ready
-            } else {
-                StatusReading::Loading
-            },
+            reading,
             last_updated: Instant::now(),
         }));
     }
@@ -451,7 +408,7 @@ impl IndexingTracker {
     /// Otherwise implements the settle/latch transition (see
     /// [`PROGRESS_SETTLE`]/[`PROGRESS_LATCH_IDLE`] docs for the two
     /// thresholds this balances):
-    /// - an unparseable frame (`report`, or missing/unrecognized `kind`) is
+    /// - a `report` frame or one with a missing or unrecognized `kind` is
     ///   ignored outright, as is a `ProgressToken::String` longer than
     ///   [`PROGRESS_TOKEN_MAX_LEN`] (security HIGH);
     /// - once `latched`, every later frame is ignored;
@@ -482,7 +439,9 @@ impl IndexingTracker {
         if self.is_disabled(server_id) {
             return;
         }
-        let Some(kind) = ProgressKind::from_value(&params.value) else {
+        let Some(kind @ (ProgressKind::Begin | ProgressKind::End)) =
+            ProgressKind::from_value(&params.value)
+        else {
             return;
         };
         if let Some(server) = self.servers.get(server_id) {
@@ -527,6 +486,7 @@ impl IndexingTracker {
             .retain(|_, began| began.elapsed() < INDEXING_STALENESS_BOUND);
 
         match kind {
+            ProgressKind::Report => {}
             ProgressKind::Begin => {
                 if entry.open.is_empty()
                     && entry

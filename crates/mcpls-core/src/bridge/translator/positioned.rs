@@ -15,6 +15,7 @@ use lsp_types::{
     TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
     WorkDoneProgressParams,
 };
+use tokio::time::Instant;
 
 use super::Translator;
 use super::dto::{CheckedHierarchyItem, Position, PositionRange};
@@ -27,8 +28,8 @@ use crate::bridge::{
     WorkspacePath, uri_to_path,
 };
 use crate::config::ServerId;
-use crate::error::Result;
-use crate::lsp::{LspClient, UnclassifiedError};
+use crate::error::{Error, ErrorChain, Result};
+use crate::lsp::{LoadBasis, LspClient, ProgressMark, UnclassifiedError};
 
 /// The timeout applied to a request carrying these params.
 ///
@@ -511,6 +512,40 @@ capability_requests!(ItemRequest:
     lsp_types::TypeHierarchySubtypesRequest => TypeHierarchy,
 );
 
+/// What a request that overlapped project loading does when no settled answer
+/// can be had.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unsettled {
+    /// Fail with the retryable [`Error::WorkspaceIndexing`]: a partial answer
+    /// would be applied to the workspace.
+    Fail,
+    /// Return the best answer received.
+    Answer,
+}
+
+/// A request whose answer is partial while the server is loading the project.
+pub(super) trait SettledRequest: lsp_types::Request {
+    /// See [`Unsettled`].
+    const UNSETTLED: Unsettled;
+
+    /// Whether `result` names nothing: `null`, or an empty list or edit.
+    fn is_empty(result: &Self::Result) -> bool;
+}
+
+impl SettledRequest for lsp_types::ReferencesRequest {
+    const UNSETTLED: Unsettled = Unsettled::Answer;
+
+    fn is_empty(result: &Self::Result) -> bool {
+        result.as_ref().is_none_or(Vec::is_empty)
+    }
+}
+
+/// The result and whether it may reflect an incomplete index.
+pub(super) struct Settled<T> {
+    pub(super) result: T,
+    pub(super) indexing_in_progress: bool,
+}
+
 /// A sent positioned request's result, with the encoding context and the
 /// document it was made against.
 ///
@@ -738,6 +773,81 @@ impl Translator {
             .await
     }
 
+    /// As [`Self::position_request`], but through [`Self::settled_request`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::position_call`] and [`Self::settled_request`].
+    pub(super) async fn position_request_settled<R>(
+        &self,
+        file_path: &ClientPath,
+        position: Position,
+        indexing_gate: IndexingGate,
+        extra: <R::Params as FromPosition>::Extra,
+    ) -> Result<Positioned<Settled<R::Result>>>
+    where
+        R: SettledRequest,
+        R::Params: FromPosition + Clone,
+    {
+        let started = Instant::now();
+        let PositionedCall { doc, ctx, params } = self
+            .position_call::<R>(file_path, position, indexing_gate, extra)
+            .await?;
+        let result = self.settled_request::<R>(&doc, params, started).await?;
+        Ok(Positioned { result, ctx, doc })
+    }
+
+    /// Retry once when the connection reported project loading during the call.
+    /// Both the initial gate and the retry wait use the same indexing budget.
+    pub(super) async fn settled_request<R>(
+        &self,
+        doc: &PreparedDocument,
+        params: R::Params,
+        started: Instant,
+    ) -> Result<Settled<R::Result>>
+    where
+        R: SettledRequest,
+        R::Params: RequestTimeout + Clone,
+    {
+        let client = doc.client();
+        if !self.settles(doc).await {
+            return budgeted::<R>(client, params).await.map(|result| Settled {
+                result,
+                indexing_in_progress: false,
+            });
+        }
+        let still_indexing = || workspace_indexing(doc, started);
+        let deadline = started
+            .checked_add(self.indexing_ready_timeout)
+            .unwrap_or(started);
+        let (result, complete) = ask_until_idle::<R>(
+            client,
+            doc.progress_mark(),
+            params,
+            deadline,
+            still_indexing,
+        )
+        .await?;
+        let indexing_in_progress = !complete || client.load_window().is_open(LoadBasis::Active);
+        if indexing_in_progress && R::UNSETTLED == Unsettled::Fail {
+            return Err(still_indexing());
+        }
+        Ok(Settled {
+            result,
+            indexing_in_progress,
+        })
+    }
+
+    pub(super) async fn settles(&self, doc: &PreparedDocument) -> bool {
+        if !doc.client().tracks_indexing() {
+            return false;
+        }
+        match &self.notification_cache {
+            Some(cache) => cache.lock().await.indexing_enabled(doc.server_id()),
+            None => true,
+        }
+    }
+
     /// As [`Self::position_request`] for a name-resolving tool that discloses
     /// indexing instead of gating on it; the result is [`Indexed`].
     ///
@@ -846,6 +956,133 @@ impl Translator {
         }
         let result = budgeted::<R>(doc.client(), R::Params::from_item(lsp_item)).await?;
         Ok(Positioned { result, ctx, doc })
+    }
+}
+
+pub(super) fn workspace_indexing(doc: &PreparedDocument, started: Instant) -> Error {
+    Error::WorkspaceIndexing {
+        server_id: doc.server_id().clone(),
+        elapsed_secs: started.elapsed().as_secs(),
+    }
+}
+
+/// Which load basis a request of this kind waits on.
+const fn wait_basis(unsettled: Unsettled) -> LoadBasis {
+    match unsettled {
+        Unsettled::Fail => LoadBasis::Active,
+        Unsettled::Answer => LoadBasis::Begun,
+    }
+}
+
+/// Sends `params`, and sends them once more if the server was loading while it
+/// answered -- work already open, or begun since the document was synced: it
+/// may have answered from a partial index. Returns the best answer and whether
+/// no part of it was cut short by a load.
+///
+/// A second answer that is empty never replaces a non-empty first one: a
+/// server that is still loading, or retrying after "content modified",
+/// answers `null` for what it has just resolved.
+///
+/// # Errors
+///
+/// Returns an error if the first request fails, or if the second fails under
+/// [`Unsettled::Fail`]. A first request the server rejects while it is loading
+/// is not an error yet: see [`resend_after_load`].
+async fn ask_until_idle<R>(
+    client: &LspClient,
+    mark: ProgressMark,
+    params: R::Params,
+    deadline: Instant,
+    still_indexing: impl Fn() -> Error,
+) -> Result<(R::Result, bool)>
+where
+    R: SettledRequest,
+    R::Params: RequestTimeout + Clone,
+{
+    let window = client.load_window();
+    let basis = wait_basis(R::UNSETTLED);
+
+    let loading = window.is_open(basis);
+    // A rejection is a load's whenever work still reports, whatever the request
+    // is willing to wait for.
+    let reporting = window.is_open(LoadBasis::Active);
+    let first = match budgeted_classified::<R>(client, params.clone()).await {
+        Ok(first) => first,
+        Err(error) => {
+            let during_load = error.server_error().is_some()
+                && (reporting || window.began_since(mark) || window.is_open(LoadBasis::Active));
+            if !during_load {
+                return Err(error.surface());
+            }
+            tracing::debug!(
+                error = %ErrorChain(&error.handled()),
+                "rejected while loading, asking again once idle"
+            );
+            return resend_after_load::<R>(client, params, deadline, still_indexing).await;
+        }
+    };
+    if !loading && !window.began_since(mark) && !window.is_open(basis) {
+        return Ok((first, true));
+    }
+    if !window.wait_idle(deadline, basis).await || Instant::now() >= deadline {
+        return Ok((first, false));
+    }
+
+    // Work that begins and ends within the resend is the server's own
+    // per-request progress and does not count.
+    let loading = window.is_open(basis);
+    match (budgeted_classified::<R>(client, params).await, R::UNSETTLED) {
+        (Ok(second), _) if R::is_empty(&second) && !R::is_empty(&first) => Ok((first, false)),
+        (Ok(second), unsettled) => Ok((second, !(unsettled == Unsettled::Fail && loading))),
+        // ASSUMPTION: a failed resend must not add an error these tools did not have.
+        (Err(error), Unsettled::Answer) => {
+            tracing::debug!(error = %ErrorChain(&error.handled()), "resend failed, returning the first answer");
+            Ok((first, false))
+        }
+        (Err(error), Unsettled::Fail) => {
+            if error.server_error().is_some() && window.is_open(LoadBasis::Active) {
+                drop(error.handled());
+                Err(still_indexing())
+            } else {
+                Err(error.surface())
+            }
+        }
+    }
+}
+
+/// Asks a server that rejected a request during a load once more when the load
+/// has ended; the answer is complete as far as this request goes.
+///
+/// # Errors
+///
+/// `still_indexing` if the load does not end by `deadline` or the server
+/// rejects again while loading, since there is no answer to return; otherwise
+/// the server's own error.
+async fn resend_after_load<R>(
+    client: &LspClient,
+    params: R::Params,
+    deadline: Instant,
+    still_indexing: impl Fn() -> Error,
+) -> Result<(R::Result, bool)>
+where
+    R: SettledRequest,
+    R::Params: RequestTimeout,
+{
+    let window = client.load_window();
+    let basis = wait_basis(R::UNSETTLED);
+    if !window.wait_idle(deadline, basis).await || Instant::now() >= deadline {
+        return Err(still_indexing());
+    }
+    match budgeted_classified::<R>(client, params).await {
+        Ok(answer) => Ok((answer, true)),
+        Err(error)
+            if error.server_error().is_some()
+                && (window.is_open(LoadBasis::Active) || Instant::now() >= deadline) =>
+        {
+            tracing::debug!(error = %ErrorChain(&error.handled()), "still rejected while loading");
+            Err(still_indexing())
+        }
+        Err(error) => Err(error.surface()),
     }
 }
 

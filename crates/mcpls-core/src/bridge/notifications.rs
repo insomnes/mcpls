@@ -2370,6 +2370,10 @@ impl NotificationCache {
         self.indexing.observe_progress(server_id, params);
     }
 
+    pub(crate) fn indexing_enabled(&self, server_id: &ServerId) -> bool {
+        !self.indexing.is_disabled(server_id)
+    }
+
     /// Configure `server_id`'s [`IndexingPolicy`] -- see
     /// [`crate::bridge::indexing::IndexingTracker::set_policy`].
     pub(crate) fn set_indexing_policy(&mut self, server_id: ServerId, policy: IndexingPolicy) {

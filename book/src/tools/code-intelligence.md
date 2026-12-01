@@ -118,6 +118,7 @@ and have no atomic consistency guarantee with LSP locations or later reads.
 ## get_references
 
 Returns references reported by the language server, in server order, including duplicates.
+When the call overlaps project loading, mcpls can retry once after loading ends. `indexing_in_progress: true` means the result may reflect a partial workspace index. This flag applies to both locations and files mode.
 
 Arguments: addressing as above, `mode` (`"locations"` by default, or `"files"`),
 `include_declaration` (default `false`), optional `context`,
