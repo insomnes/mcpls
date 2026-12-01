@@ -88,7 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.9.1+insomnes.1] - 2026-11-09
 
-- Integrate the complete upstream v0.9.1 release while preserving fork APIs, profiles, shared HTTP workspaces, Watchman, bounded output, call graphs, and portable targets. See [FORKCHANGES.md](FORKCHANGES.md) for provenance and deliberate differences.
+- Integrate the complete upstream v0.9.1 release while preserving fork APIs, profiles, shared HTTP workspaces, Watchman, bounded output, call graphs, and portable targets. See [Fork features](FORKFEATURES.md) for the current fork behavior.
 - Keep `LspServerConfig.initialization_options: Option<serde_json::Value>` compatible through configuration adapters. Nested TOML datetimes are rejected; Debug output redacts settings and options without changing transmission.
 - Rank every completion response before count and byte limits. Report lost diagnostic evidence conservatively, including retained older pull results.
 - Answer identifiable oversized LSP requests with `-32600` when params is unfinished. Preserve finite reference-source and position fields in client-generated tool declarations without changing runtime results.
