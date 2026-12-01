@@ -4524,14 +4524,34 @@
   {
     "name": "get_document_outline",
     "title": "Document Outline",
-    "description": "List a filtered page of symbols in one file. Start with an absolute file_path, optional query and kind_filter, and a small limit. Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
+    "description": "List filtered symbols. Use absolute file_path or file_paths (1–32 paths in one workspace) for first pages with shared filters and per-file limit. Batch results are ordered and may contain item errors. Continue an outline with file_path, offset=next_offset, source_revision, any runtime_generation, and the same filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
+      "else": {
+        "required": [
+          "file_path"
+        ]
+      },
+      "if": {
+        "required": [
+          "file_paths"
+        ]
+      },
       "properties": {
         "file_path": {
           "description": "Absolute file path.",
           "type": "string"
+        },
+        "file_paths": {
+          "items": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
         },
         "include_targets": {
           "default": false,
@@ -4617,13 +4637,64 @@
           "type": "string"
         }
       },
-      "required": [
-        "file_path"
-      ],
+      "then": {
+        "additionalProperties": false,
+        "properties": {
+          "file_paths": {},
+          "include_targets": {},
+          "kind_filter": {},
+          "limit": {},
+          "offset": {
+            "const": 0
+          },
+          "query": {}
+        }
+      },
       "type": "object"
     },
     "outputSchema": {
       "$defs": {
+        "DocumentOutline": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "fidelity": {
+              "$ref": "#/$defs/SymbolFidelity"
+            },
+            "next_action": {
+              "type": "string"
+            },
+            "next_offset": {
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "positions_degraded": {
+              "$ref": "#/$defs/PositionDegradation"
+            },
+            "source_revision": {
+              "type": "string"
+            },
+            "symbols": {
+              "items": {
+                "$ref": "#/$defs/OutlineSymbol"
+              },
+              "type": "array"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "symbols",
+            "fidelity",
+            "truncated",
+            "next_offset"
+          ],
+          "type": "object"
+        },
         "OutlineSymbol": {
           "properties": {
             "kind": {
@@ -4739,43 +4810,85 @@
           "type": "object"
         }
       },
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "fidelity": {
-          "$ref": "#/$defs/SymbolFidelity"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DocumentOutline"
         },
-        "next_action": {
-          "type": "string"
-        },
-        "next_offset": {
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "positions_degraded": {
-          "$ref": "#/$defs/PositionDegradation"
-        },
-        "source_revision": {
-          "type": "string"
-        },
-        "symbols": {
-          "items": {
-            "$ref": "#/$defs/OutlineSymbol"
+        {
+          "properties": {
+            "results": {
+              "items": {
+                "oneOf": [
+                  {
+                    "properties": {
+                      "file_path": {
+                        "type": "string"
+                      },
+                      "input_index": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "outline": {
+                        "$ref": "#/$defs/DocumentOutline"
+                      },
+                      "status": {
+                        "const": "ok"
+                      }
+                    },
+                    "required": [
+                      "input_index",
+                      "file_path",
+                      "status",
+                      "outline"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "code": {
+                        "type": "integer"
+                      },
+                      "file_path": {
+                        "type": "string"
+                      },
+                      "input_index": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "retryable": {
+                        "type": "boolean"
+                      },
+                      "status": {
+                        "const": "error"
+                      }
+                    },
+                    "required": [
+                      "input_index",
+                      "file_path",
+                      "status",
+                      "code",
+                      "message",
+                      "retryable"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
           },
-          "type": "array"
-        },
-        "truncated": {
-          "type": "boolean"
+          "required": [
+            "results",
+            "truncated"
+          ],
+          "type": "object"
         }
-      },
-      "required": [
-        "symbols",
-        "fidelity",
-        "truncated",
-        "next_offset"
       ],
       "type": "object"
     },

@@ -152,6 +152,31 @@ pub(super) fn shape_workspace_schemas(router: &mut ToolRouter<McplsServer>) {
 }
 
 impl McplsServer {
+    pub(super) async fn dispatch_tool(
+        &self,
+        mut request: CallToolRequestParams,
+        context: rmcp::service::RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        if self.tool_router.has_route(request.name.as_ref()) {
+            match self.unprefixed(&request.name) {
+                "get_diagnostics" => {
+                    let arguments = request.arguments.get_or_insert_default();
+                    if let Some(paths) = super::diagnostics_batch::paths(arguments)? {
+                        return self.diagnostics_batch(paths, arguments, &context.ct).await;
+                    }
+                }
+                "get_document_outline" => {
+                    let arguments = request.arguments.get_or_insert_default();
+                    if let Some((paths, params)) = super::outline_batch::parse(arguments)? {
+                        return self.outline_batch(paths, params).await;
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.dispatch_single_tool(request, context).await
+    }
+
     pub(super) fn require_dispatcher(
         &self,
     ) -> Result<&Arc<crate::dispatcher::Dispatcher>, McpError> {

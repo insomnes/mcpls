@@ -624,6 +624,120 @@ async fn profile_reload_retires_continuations() {
     task.await.unwrap();
 }
 
+/// Preflight rejects a late invalid path or an invalid shared option before demand.
+#[tokio::test]
+async fn outline_batch_preflight_rejects_before_start() {
+    let fixture = Fixture::new(4);
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let file = fixture.main.join("file.py");
+    for args in [
+        json!({"file_path":file,"file_paths":[file]}),
+        json!({"file_paths":[file],"offset":1}),
+        json!({"file_paths":[file],"source_revision":null}),
+        json!({"file_paths":[file],"runtime_generation":null}),
+        json!({"file_paths":[file],"limit":201}),
+        json!({"file_paths":[file],"kind_filter":"invalid-kind"}),
+        json!({"file_paths":[file],"query":"é".repeat(501)}),
+    ] {
+        assert!(call(&client, "get_document_outline", args).await.is_err());
+    }
+    for (other, code) in [
+        (fixture.linked.join("file.py"), "batch_workspace_conflict"),
+        (
+            fixture.main.with_file_name("denied.py"),
+            "workspace_not_approved",
+        ),
+    ] {
+        error_code(
+            call(
+                &client,
+                "get_document_outline",
+                json!({"file_paths":[file,other]}),
+            )
+            .await
+            .unwrap_err(),
+            code,
+        );
+    }
+    assert!(fixture.events().is_empty());
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
+/// A budget-shortened complete read can page into its original source revision.
+#[tokio::test]
+async fn outline_batch_fits_prefixes_and_continues() {
+    let fixture = Fixture::new(4);
+    let file = fixture.main.join("file.py");
+    let huge = fixture.main.join("huge.py");
+    let missing = fixture.main.join("missing.py");
+    std::fs::write(&huge, "x = 0\n").unwrap();
+    let names = (0..3)
+        .map(|index| format!("{index}{}", "Ω\"\\".repeat(8000)))
+        .collect::<Vec<_>>();
+    let uri = |path| url::Url::from_file_path(path).unwrap().to_string();
+    std::fs::write(
+        fixture.main.join(".outlines.json"),
+        serde_json::to_vec(&json!({
+            (uri(&file)): names,
+            (uri(&huge)): ["Ω".repeat(70_000),"after oversized symbol"],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    let full = call(&client, "get_document_outline", json!({"file_path":file}))
+        .await
+        .unwrap();
+    assert_eq!(full["truncated"], false);
+    assert!(full.get("source_revision").is_none());
+    let paths = json!([file, huge, file, missing]);
+    let result = call(&client, "get_document_outline", json!({"file_paths":paths}))
+        .await
+        .unwrap();
+    assert!(serde_json::to_vec(&result).unwrap().len() <= 128 * 1024);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["results"].as_array().unwrap().len(), 4);
+    for (index, item) in result["results"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["input_index"], index);
+        assert_eq!(item["file_path"], paths[index]);
+    }
+    for index in [0, 2] {
+        let outline = &result["results"][index]["outline"];
+        assert_eq!(outline["symbols"], json!([full["symbols"][0]]));
+        assert_eq!(outline["next_offset"], 1);
+        assert_eq!(outline["truncated"], true);
+        assert_eq!(outline["runtime_generation"], full["runtime_generation"]);
+        let continuation = call(
+            &client,
+            "get_document_outline",
+            json!({"file_path":file,"offset":outline["next_offset"],
+                "source_revision":outline["source_revision"],
+                "runtime_generation":outline["runtime_generation"]}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            continuation["symbols"].as_array().unwrap(),
+            &full["symbols"].as_array().unwrap()[1..]
+        );
+    }
+    let oversized = &result["results"][1]["outline"];
+    assert_eq!(oversized["symbols"], json!([]));
+    assert_eq!(oversized["next_offset"], 0);
+    assert!(oversized["source_revision"].is_string());
+    assert_eq!(result["results"][3]["status"], "error");
+    assert!(result["results"][3]["code"].is_i64());
+    assert!(result["results"][3]["message"].is_string());
+    assert!(result["results"][3]["retryable"].is_boolean());
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
 /// Outline protection must detect edits that keep the exact settled mtime and size.
 #[tokio::test]
 async fn outline_continuation_rejects_same_size_edit_with_preserved_mtime() {

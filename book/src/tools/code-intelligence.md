@@ -452,7 +452,7 @@ Continue with [Diagnostics and Formatting](diagnostics.md) to see what the compi
 
 Returns a compact, flat page of navigation entries. Use `get_document_symbols` when you need complete ranges and children.
 
-Pass an absolute `file_path`. Optional arguments include `query`, `kind_filter`,
+Pass an absolute `file_path` for one file. Optional arguments include `query`, `kind_filter`,
 `offset`, `limit`, and `include_targets`. Positive offsets require the continuation
 fields below.
 `query` matches a case-sensitive substring of each symbol's own name, up to 1,000 bytes.
@@ -521,6 +521,69 @@ clients must restart pagination and copy the new field for every positive offset
 The source revision identifies observed file bytes. The language server can update
 its analysis independently, and a concurrent edit can affect an in-flight page.
 The limit bounds returned entries. The language server can return more entries to mcpls.
+
+### Read first pages for known files
+
+Pass `file_paths` for 1–32 absolute paths in one approved workspace. The batch shares
+`query`, `kind_filter`, `include_targets`, and the per-file `limit`. Omit `offset`
+or set it to zero. Omit `file_path`, `source_revision`, and `runtime_generation`.
+Each path can use up to 4,096 UTF-8 bytes. The compact JSON encoding of all path
+strings can use up to 16,384 bytes.
+
+For example, find test names in 12 Python files with one call, then use a
+case-sensitive `Test` query for the Go file in a second call:
+
+```json
+{
+  "file_paths": [
+    "/work/contree/tests/test_api.py",
+    "/work/contree/tests/test_client.py",
+    "/work/contree/tests/test_config.py",
+    "/work/contree/tests/test_exec.py",
+    "/work/contree/tests/test_files.py",
+    "/work/contree/tests/test_images.py",
+    "/work/contree/tests/test_network.py",
+    "/work/contree/tests/test_resources.py",
+    "/work/contree/tests/test_sessions.py",
+    "/work/contree/tests/test_storage.py",
+    "/work/contree/tests/test_tasks.py",
+    "/work/contree/tests/test_workspace.py"
+  ],
+  "query": "test",
+  "limit": 20
+}
+```
+
+```json
+{"file_path":"/work/contree/internal/worker/worker_test.go","query":"Test","limit":20}
+```
+
+`results` contains one item per input occurrence in input order. Each item includes
+its `input_index`, original `file_path`, and `status`. An `ok` item contains its
+`outline`, which can be empty. An `error` item contains `code`, `message`, and
+`retryable`. Missing files and unsupported languages can fail individually.
+mcpls authorizes all paths before starting any providers and rejects the whole
+batch on workspace conflicts or invalidation. At most four file reads run concurrently.
+
+The compact batch result uses up to 128 KiB. mcpls allocates complete symbols in
+rounds across files and preserves each file's order. Top-level `truncated` means
+at least one successful outline has more symbols. To continue that item, use
+`file_path` with its original filters and copy the values from its `outline`:
+
+```json
+{
+  "file_path": "/work/contree/tests/test_api.py",
+  "query": "test",
+  "limit": 20,
+  "offset": 14,
+  "source_revision": "<returned source_revision>",
+  "runtime_generation": "<returned runtime_generation>"
+}
+```
+
+In this example, the item's `next_offset` was 14. Include `runtime_generation` when
+returned. If `next_offset` is zero, retry that file individually from offset zero.
+Batching reduces MCP calls. Each file read still uses a document-symbol request.
 
 ## Portable symbol targets
 

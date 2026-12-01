@@ -3,12 +3,14 @@
 //! This module provides the MCP server that exposes LSP capabilities
 //! as MCP tools using the rmcp SDK.
 
+mod batch;
 mod call_graph;
 mod completion;
 mod diagnostics_batch;
 mod diagnostics_delta;
 mod dispatch;
 mod inlay_hints;
+mod outline_batch;
 mod symbol_context;
 
 use std::borrow::Cow;
@@ -896,30 +898,34 @@ impl McplsServer {
                         }
                     }
                 }
-                if let Some(properties) = output_schema
-                    .get_mut("properties")
-                    .and_then(serde_json::Value::as_object_mut)
+                if name == "get_document_outline"
+                    && let Some(properties) = output_schema
+                        .get_mut("$defs")
+                        .and_then(|defs| defs.pointer_mut("/DocumentOutline/properties"))
+                        .and_then(serde_json::Value::as_object_mut)
                 {
-                    if name == "get_document_outline" {
-                        properties.insert(
-                            "runtime_generation".into(),
-                            serde_json::json!({"type":"string"}),
-                        );
-                    }
-                    if name == "get_tool_support" {
-                        properties.insert(
-                            "basis".into(),
-                            serde_json::json!({"enum":["configured","runtime"]}),
-                        );
-                        properties.insert(
-                            "workspace_path".into(),
-                            serde_json::json!({"type":"string"}),
-                        );
-                        properties.insert(
-                            "runtime_generation".into(),
-                            serde_json::json!({"type":"string"}),
-                        );
-                    }
+                    properties.insert(
+                        "runtime_generation".into(),
+                        serde_json::json!({"type":"string"}),
+                    );
+                }
+                if name == "get_tool_support"
+                    && let Some(properties) = output_schema
+                        .get_mut("properties")
+                        .and_then(serde_json::Value::as_object_mut)
+                {
+                    properties.insert(
+                        "basis".into(),
+                        serde_json::json!({"enum":["configured","runtime"]}),
+                    );
+                    properties.insert(
+                        "workspace_path".into(),
+                        serde_json::json!({"type":"string"}),
+                    );
+                    properties.insert(
+                        "runtime_generation".into(),
+                        serde_json::json!({"type":"string"}),
+                    );
                 }
                 *output = Arc::new(output_schema);
             }
@@ -1211,6 +1217,7 @@ impl McplsServer {
         }
         dispatch::shape_workspace_schemas(&mut router);
         diagnostics_batch::shape_schema(&mut router);
+        outline_batch::shape_schema(&mut router);
         diagnostics_delta::shape_schema(&mut router);
         symbol_context::shape_schema(&mut router);
         call_graph::shape_schema(&mut router);
@@ -1847,12 +1854,23 @@ impl McplsServer {
 
     /// Return compact document navigation.
     #[tool(
-        description = "List a filtered page of symbols in one file. Start with an absolute file_path, optional query and kind_filter, and a small limit. Continue with offset=next_offset, source_revision, any runtime_generation, and the same file and filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
+        description = "List filtered symbols. Use absolute file_path or file_paths (1–32 paths in one workspace) for first pages with shared filters and per-file limit. Batch results are ordered and may contain item errors. Continue an outline with file_path, offset=next_offset, source_revision, any runtime_generation, and the same filters. Restart at offset 0 on stale_continuation. Flat positions are approximate. positions_degraded:response flags inexact columns.",
         title = "Document Outline"
     )]
     async fn get_document_outline(
         &self,
-        Parameters(DocumentOutlineParams {
+        Parameters(params): Parameters<DocumentOutlineParams>,
+    ) -> Result<Json<DocumentOutlineResult>, McpError> {
+        let mut result = self.read_document_outline(params).await?;
+        if !result.truncated {
+            result.source_revision = None;
+        }
+        Ok(Json(result))
+    }
+
+    async fn read_document_outline(
+        &self,
+        DocumentOutlineParams {
             include_targets,
             file_path,
             query,
@@ -1860,8 +1878,8 @@ impl McplsServer {
             offset,
             limit,
             source_revision,
-        }): Parameters<DocumentOutlineParams>,
-    ) -> Result<Json<DocumentOutlineResult>, McpError> {
+        }: DocumentOutlineParams,
+    ) -> Result<DocumentOutlineResult, McpError> {
         if !file_path.is_absolute() {
             return Err(McpError::invalid_params("file_path must be absolute", None));
         }
@@ -1878,7 +1896,7 @@ impl McplsServer {
             })
             .cloned();
         let mut result = translator
-            .handle_document_outline(
+            .read_document_outline(
                 file_path.clone(),
                 query,
                 kind_filter,
@@ -1934,7 +1952,8 @@ impl McplsServer {
                 }
             }
         }
-        self.structured_result(Ok(result))
+        result.redact_server_text(&translator.server_text_redactions());
+        Ok(result)
     }
 
     /// Format a document according to language server rules.

@@ -194,6 +194,33 @@ impl Translator {
         limit: u32,
         source_revision: Option<&str>,
     ) -> Result<DocumentOutlineResult> {
+        let mut result = self
+            .read_document_outline(
+                file_path,
+                query,
+                kind_filter,
+                offset,
+                limit,
+                source_revision,
+            )
+            .await?;
+        if !result.truncated {
+            result.source_revision = None;
+        }
+        Ok(result)
+    }
+
+    // A caller that applies a second output budget needs the observed revision
+    // even when the per-file page contains every matching symbol.
+    pub(crate) async fn read_document_outline(
+        &self,
+        file_path: ClientPath,
+        query: Option<String>,
+        kind_filter: Option<SymbolKindFilter>,
+        offset: usize,
+        limit: u32,
+        source_revision: Option<&str>,
+    ) -> Result<DocumentOutlineResult> {
         let query = query.map(WorkspaceQuery::new).transpose()?;
         if !(1..=200).contains(&limit) {
             return Err(Error::InvalidToolLimit { max: 200 });
@@ -276,7 +303,7 @@ impl Translator {
             fidelity,
             truncated,
             next_offset,
-            source_revision: observed_revision.filter(|_| truncated),
+            source_revision: observed_revision,
             positions_degraded: ctx.positions_degraded(),
         })
     }

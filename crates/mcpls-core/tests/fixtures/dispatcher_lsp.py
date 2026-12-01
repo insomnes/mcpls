@@ -111,10 +111,14 @@ while True:
         wait_for_release(root / ".hold-response")
         result = {"contents": {"kind": "plaintext", "value": (root / "marker").read_text()}}
     elif method == "textDocument/documentSymbol":
-        result = [{"name": "symbol" + str(index), "kind": 12,
+        names = ["symbol0", "symbol1", "symbol2"]
+        outlines = root / ".outlines.json"
+        if outlines.exists():
+            names = json.loads(outlines.read_text()).get(params["textDocument"]["uri"], names)
+        result = [{"name": name, "kind": 12,
                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
                    "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}
-                  for index in range(3)]
+                  for name in names]
     elif method in ("textDocument/prepareCallHierarchy", "textDocument/prepareTypeHierarchy"):
         result = [{"name": "entry", "kind": 12, "uri": params["textDocument"]["uri"], "data": {"marker": (root / "marker").read_text(), "server_pid": os.getpid()},
                    "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},

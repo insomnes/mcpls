@@ -25,6 +25,7 @@ metadata:
 | Question | Focused request |
 |---|---|
 | Which functions or methods are in this file? | `get_document_outline` with the absolute `file_path`, the provider's `kind_filter`, and a small `limit`. |
+| Which known files contain matching symbols? | One `get_document_outline` batch with absolute `file_paths` and shared filters. |
 | Where is a handler with a known name fragment? | Outline `query`, optionally combined with its reported kind. |
 | What is the source of this known declaration? | `get_symbol_context` with `sections:["source"]`, in direct mode. |
 | What is its type or documentation? | `get_hover`, or context with `sections:["hover"]`. |
@@ -219,6 +220,33 @@ fields. If a session exposes the old tool declaration without `source_revision`,
 refresh the session's tools and start at offset zero.
 Use `get_document_symbols` for full ranges/hierarchy. Empty filtered output does
 not prove absence. Confirm flat or degraded coordinates against current source.
+
+For several known files in one approved workspace, pass 1–32 absolute `file_paths`
+with shared filters and a per-file `limit`. Use one call per set of filters, for
+example `query:"test"` for Python files and `query:"Test"` for a Go file:
+
+```json
+{"file_paths":["/work/contree/tests/test_api.py","/work/contree/tests/test_client.py"],"query":"test","limit":20}
+```
+
+```json
+{"file_path":"/work/contree/internal/worker/worker_test.go","query":"Test","limit":20}
+```
+
+Batch requests accept offset zero or omitted. Omit `file_path`, `source_revision`,
+and `runtime_generation`. Results preserve order and duplicates. Read `outline`
+on each `status:"ok"` item and check `code`, `message`, and `retryable` on errors.
+The 128 KiB result budget can shorten an item below its per-file limit. Continue
+that item with `file_path`, its filters, `offset` from its `next_offset`, its
+`source_revision`, and any `runtime_generation`:
+
+```json
+{"file_path":"/work/contree/tests/test_api.py","query":"test","limit":20,"offset":14,"source_revision":"<returned source_revision>","runtime_generation":"<returned runtime_generation>"}
+```
+
+Retry a zero-offset continuation individually from the first page. If the
+connected tool declaration omits `file_paths`, refresh the session or use single
+calls. Batching saves MCP calls. Each file still needs a provider request.
 
 For mcpls/Zhournal-style symbol inspection, use an already established definition
 position directly, without another definition lookup:

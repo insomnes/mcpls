@@ -1692,11 +1692,11 @@ mod tests {
             .unwrap();
         let cached_guidance = cached.description.as_deref().unwrap();
         for fact in [
-            "no new analysis",
+            "without requesting new analysis",
             "published",
             "pending",
             "evicted",
-            "not clean",
+            "do not establish cleanliness",
             "indexing_in_progress",
             "push_notifications_degraded",
             "positions_degraded",
@@ -1712,7 +1712,7 @@ mod tests {
             .unwrap();
         let text = restart.description.as_deref().unwrap();
         assert!(
-            text.contains("`refused` means nothing was stopped"),
+            text.contains("A refused restart leaves the old process running."),
             "{text}"
         );
     }
