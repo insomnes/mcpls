@@ -660,7 +660,7 @@ async fn outline_batch_preflight_rejects_before_start() {
             code,
         );
     }
-    assert!(fixture.events().is_empty());
+    assert_eq!(fixture.events(), [] as [Value; 0]);
     dispatcher.shutdown().await;
     client.cancel().await.unwrap();
     task.await.unwrap();
