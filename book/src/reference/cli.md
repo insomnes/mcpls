@@ -6,9 +6,10 @@ In this chapter you find every command-line flag of the `mcpls` binary and its e
 
 ```bash
 mcpls [OPTIONS]
+mcpls [OPTIONS] doctor [--workspace DIRECTORY]
 ```
 
-mcpls takes no subcommands. With no options it serves MCP over stdio using the discovered configuration.
+With no subcommand, mcpls serves MCP using the selected transport and configuration.
 
 ## Options
 
@@ -60,12 +61,87 @@ Accepts `trace`, `debug`, `info`, `warn`, `error` and `off`, in any case, or dir
 
 See [Transports](../advanced/transports.md) for the behavior, limits and the Host and Origin rules. Every invalid value of an HTTP option is a usage error with exit code 2. `--http-path` is validated even when `--listen` is not given.
 
+## `doctor`
+
+Use `mcpls doctor` to check language-server setup from the terminal. It starts applicable servers allowed by the workspace trust policy. It waits for initialization, records tool coverage, shuts down the servers and prints JSON to standard output.
+
+```bash
+mcpls doctor
+```
+
+Options go **before** the subcommand, and mean what they mean in a normal run:
+
+```bash
+mcpls --config mcpls.toml --workspace-trust untrusted --allow-server rust doctor
+```
+
+For dispatcher mode, select an approved workspace directory or linked worktree:
+
+```bash
+mcpls --config /etc/mcpls/dispatcher.toml doctor --workspace /work/app
+```
+
+The `--workspace` option belongs to `doctor`. Dispatcher profile lookup and workspace trust use the same rules as normal service calls. The selected profile's roots are relative to that workspace. A trusted server's child process starts in the selected workspace. A dispatcher configuration without `--workspace` prints a usage hint and exits with code `1`.
+
+Here is a shortened report for a workspace where the Rust server works, the configured Python command does not exist, and a Go server has no project marker:
+
+```json
+{
+  "verdict": "unhealthy",
+  "servers": [
+    {
+      "id": "rust",
+      "language": "rust",
+      "applicability": "admitted",
+      "executable": "/home/me/.cargo/bin/rust-analyzer",
+      "initialize": {
+        "outcome": "succeeded",
+        "coverage": {
+          "languages": [
+            {
+              "language": "rust",
+              "tools": [
+                { "tool": "hover", "status": "supported" },
+                { "tool": "type_hierarchy", "status": "capability_not_advertised", "capability": "typeHierarchyProvider" }
+              ]
+            }
+          ],
+          "workspace_symbols": { "status": "supported" }
+        }
+      }
+    },
+    {
+      "id": "python",
+      "language": "python",
+      "applicability": "admitted",
+      "executable": null,
+      "initialize": { "outcome": "failed", "error": "failed to spawn LSP server 'no-such-server': ..." }
+    },
+    { "id": "go", "language": "go", "applicability": "not_applicable" }
+  ]
+}
+```
+
+| Field | Values |
+|-------|--------|
+| `verdict` | `unhealthy` if and only if an admitted server failed to initialize, else `healthy` |
+| `applicability` | `admitted` (started), `refused` by untrusted mode (with `reason`), or `not_applicable` (no project marker found) |
+| `executable` | The file mcpls runs, or `null` when none was found |
+| `initialize.outcome` | `succeeded` (with `coverage`) or `failed` (with `error`, secrets redacted) |
+| `coverage` | The tools routed to this server, following the same routing as [`get_tool_support`](../tools/server-control.md#get_tool_support) |
+| `tool` | A routing name, as used in [`handles`](../reference/config.md#handles) |
+| `status` | `supported`, `push_only` (diagnostics from the push cache) or `capability_not_advertised` |
+
+`healthy` means every admitted server initialized. A refused or inapplicable server does not affect the verdict. The command starts servers under the configured workspace trust policy. Use `--workspace-trust untrusted` to apply the executable and environment checks for untrusted workspaces.
+
+Each server's initialize wait follows its `timeout_seconds`. The command does not wait for indexing or start the MCP transport or the Watchman backend. Logs go to standard error. Invalid configuration exits with an error and produces no JSON report.
+
 ## Exit codes
 
 | Code | Meaning |
 |------|---------|
-| `0` | Clean shutdown |
-| `1` | A startup or runtime error, logged before exit |
+| `0` | Clean shutdown or a healthy `doctor` verdict |
+| `1` | A startup or runtime error, or an unhealthy `doctor` verdict |
 | `2` | A command-line usage error |
 | `101` | mcpls panicked; language servers are still reaped |
 

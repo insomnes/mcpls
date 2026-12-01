@@ -44,6 +44,7 @@
 pub mod bridge;
 pub mod config;
 mod dispatcher;
+mod doctor;
 pub mod error;
 mod json_envelope;
 pub mod lsp;
@@ -70,6 +71,10 @@ pub use config::{
     ProjectConfigStatus, ProjectConfigTrust, ServerAllowlist, ServerConfig, WorkspaceTrust,
 };
 use config::{ServerId, ToolRouter};
+pub use doctor::{
+    Applicability, Coverage, CoverageStatus, DoctorReport, InitializeOutcome, LanguageCoverage,
+    ServerReport, ToolStatus, Verdict, doctor, doctor_for_workspace,
+};
 pub use error::Error;
 use mcp::SubscriptionRegistry;
 use runtime::disk_sweep::{spawn_disk_sweep, stop_disk_sweep};
@@ -280,7 +285,8 @@ async fn serve_with_inner(config: ServerConfig, transport: Transport) -> Result<
         workspace_roots,
         subscription_registry,
         applicable_configs,
-        refused,
+        refusals,
+        ..
     } = runtime;
     let (project_config_status, mcp) = (config.project_config_status, config.mcp);
     let max_concurrent_server_starts = config.workspace.max_concurrent_server_starts;
@@ -303,7 +309,7 @@ async fn serve_with_inner(config: ServerConfig, transport: Transport) -> Result<
     let _cancel_on_drop = cancel.clone().drop_guard();
 
     let lsp_init_handle = if applicable_configs.is_empty() {
-        warn_protocol_only(if refused {
+        warn_protocol_only(if !refusals.is_empty() {
             ProtocolOnlyCause::AllRefused
         } else {
             ProtocolOnlyCause::NothingConfigured
@@ -369,7 +375,8 @@ pub(crate) struct WorkspaceRuntime {
     pub workspace_roots: WorkspaceRoots,
     pub subscription_registry: SubscriptionRegistry,
     pub applicable_configs: Vec<lsp::ServerInitConfig>,
-    pub refused: bool,
+    pub refusals: Vec<error::ServerSpawnFailure>,
+    pub not_applicable: std::collections::BTreeSet<usize>,
 }
 
 impl WorkspaceRuntime {
@@ -388,8 +395,9 @@ impl WorkspaceRuntime {
             lsp::current_environment(),
         ));
         let watching_boundary_override = boundary.clone();
-        let (workspace_roots, plan) =
+        let (workspace_roots, mut plan) =
             plan_off_runtime(config, &startup_redactions, boundary).await?;
+        let not_applicable = std::mem::take(&mut plan.not_applicable);
         let (mut applicable_configs, refused, refusals) = plan.into_parts();
         let execution_boundary =
             if matches!(config.workspace_trust, config::WorkspaceTrust::Untrusted(_))
@@ -498,7 +506,8 @@ impl WorkspaceRuntime {
             workspace_roots,
             subscription_registry: SubscriptionRegistry::new(),
             applicable_configs,
-            refused: !refusals.is_empty(),
+            refusals,
+            not_applicable,
         })
     }
 }

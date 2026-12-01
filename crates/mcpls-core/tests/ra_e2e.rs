@@ -750,11 +750,9 @@ fn sc_workspace_symbol_search(client: &mut McpClient, _workspace: &Path) -> Resu
 
 /// Tool 10: `get_code_actions` — "Implement missing members" on an empty trait impl.
 ///
-/// Quickfix-style code actions require rust-analyzer to receive the diagnostic
-/// object with its internal `data` field in the request context — the bridge
-/// currently sends an empty diagnostics list.  "Implement missing members" is a
-/// structural refactoring action that is context-free and does not depend on
-/// diagnostic data, making it a reliable trigger.
+/// "Implement missing members" exercises cursor-based actions. Its trigger
+/// depends on the trait implementation and cursor position, without waiting
+/// for a diagnostics publication.
 fn sc_get_code_actions(client: &mut McpClient, workspace: &Path) -> Result<(), String> {
     let lib_rs = workspace.join("src/lib.rs");
     // `impl Greet for CodeActionTarget { }` — empty impl body spanning two lines.

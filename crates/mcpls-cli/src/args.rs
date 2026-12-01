@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use clap::parser::ValueSource;
-use clap::{ArgMatches, CommandFactory as _, FromArgMatches as _, Parser};
+use clap::{ArgMatches, CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
 use mcpls_core::WorkspaceTrust;
 use mcpls_core::config::{ConfigOrigin, ServerId};
 
@@ -86,6 +86,20 @@ fn parse_server_id(value: &str) -> Result<ServerId, EmptyAllowServer> {
 #[error("a server id cannot be empty")]
 pub struct EmptyAllowServer;
 
+/// A standalone command.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Check language-server setup and print a JSON report.
+    ///
+    /// Starts applicable, allowed language servers and shuts them down before
+    /// exiting. Global options such as --config go before the subcommand.
+    Doctor {
+        /// Absolute path of an approved directory in dispatcher mode.
+        #[arg(long, value_name = "DIRECTORY")]
+        workspace: Option<PathBuf>,
+    },
+}
+
 /// Universal MCP to LSP Bridge
 ///
 /// Exposes Language Server Protocol capabilities as MCP tools,
@@ -95,6 +109,9 @@ pub struct EmptyAllowServer;
 #[command(version, about, long_about = None)]
 #[command(propagate_version = true)]
 pub struct Args {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+
     /// Path to configuration file
     ///
     /// If not specified, searches for mcpls.toml in:

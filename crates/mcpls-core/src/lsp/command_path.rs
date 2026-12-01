@@ -54,12 +54,25 @@ pub fn resolve_named(
     config: &LspServerConfig,
     parent_env: impl ParentEnv,
 ) -> Option<ResolvedCommand> {
+    resolve_from(name, config, parent_env, None)
+}
+
+/// Resolve the executable using the configured child working directory.
+pub(crate) fn resolve_from(
+    name: &Path,
+    config: &LspServerConfig,
+    parent_env: impl ParentEnv,
+    working_dir: Option<&Path>,
+) -> Option<ResolvedCommand> {
     let host = config.env.host();
+    let in_working_dir =
+        |path: &Path| working_dir.map_or_else(|| path.to_path_buf(), |root| root.join(path));
     let found = if name.components().count() > 1 {
-        spawn_target(host, name)
+        spawn_target(host, &in_working_dir(name))
     } else {
         let path_var = child_env_var(config, ManagedEnvVar::Path.name(), parent_env)?;
-        std::env::split_paths(&path_var).find_map(|dir| spawn_target(host, &dir.join(name)))
+        std::env::split_paths(&path_var)
+            .find_map(|dir| spawn_target(host, &in_working_dir(&dir).join(name)))
     }?;
     let canonical = dunce::canonicalize(&found).ok()?;
     let spawn = std::path::absolute(&found).ok()?;

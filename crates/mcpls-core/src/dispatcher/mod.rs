@@ -170,6 +170,44 @@ impl Selection {
         &self.identity.root
     }
 
+    pub(crate) fn semantic_config(&self) -> ServerConfig {
+        let mut config = self.config.clone();
+        if self.temporary {
+            for server in &mut config.lsp_servers {
+                server.heuristics = None;
+            }
+        }
+        config
+    }
+
+    pub(crate) fn execution_boundary(&self, dispatcher: &Dispatcher) -> Vec<PathBuf> {
+        let mut boundary = if self.temporary {
+            dispatcher.automatic_parent_roots()
+        } else {
+            vec![self.root().to_path_buf()]
+        };
+        if let Some(snapshot) = &self.snapshot {
+            boundary.push(snapshot.checkout().to_path_buf());
+            if let Some(source) = snapshot.source_execution_root() {
+                boundary.push(source.to_path_buf());
+            }
+        }
+        boundary
+    }
+
+    pub(crate) fn configure_working_dir(
+        &self,
+        config: crate::lsp::ServerInitConfig,
+    ) -> crate::lsp::ServerInitConfig {
+        if matches!(self.config.workspace_trust, WorkspaceTrust::Trusted) {
+            config.with_child_working_dir(crate::lsp::ChildWorkingDir::Fixed(
+                self.root().to_path_buf(),
+            ))
+        } else {
+            config
+        }
+    }
+
     pub(crate) fn same_workspace(&self, other: &Self) -> bool {
         self.identity == other.identity
     }
@@ -616,6 +654,10 @@ impl Dispatcher {
             }
         }
         Ok(selection)
+    }
+
+    pub(crate) async fn doctor_workspace(self: &Arc<Self>, workspace: &Path) -> Result<Selection> {
+        self.inspect_selection(workspace, true, false).await
     }
 
     pub(crate) async fn select(
@@ -1297,34 +1339,14 @@ impl Resident {
             .filter(|(alive, _)| *alive)
             .map(|(_, incarnation)| incarnation)
     }
-    fn execution_boundary(&self, dispatcher: &Dispatcher) -> Vec<PathBuf> {
-        let mut boundary = if self.selection.temporary {
-            dispatcher.automatic_parent_roots()
-        } else {
-            vec![self.root().to_path_buf()]
-        };
-        if let Some(snapshot) = &self.selection.snapshot {
-            boundary.push(snapshot.checkout().to_path_buf());
-            if let Some(source) = snapshot.source_execution_root() {
-                boundary.push(source.to_path_buf());
-            }
-        }
-        boundary
-    }
-
     pub(crate) async fn prepare(
         self: &Arc<Self>,
         dispatcher: &Arc<Dispatcher>,
     ) -> Result<&WorkspaceRuntime> {
         self.runtime
             .get_or_try_init(|| async {
-                let mut config = self.selection.config.clone();
-                if self.selection.temporary {
-                    for server in &mut config.lsp_servers {
-                        server.heuristics = None;
-                    }
-                }
-                let execution_boundary = self.execution_boundary(dispatcher);
+                let config = self.selection.semantic_config();
+                let execution_boundary = self.selection.execution_boundary(dispatcher);
                 let mut runtime =
                     WorkspaceRuntime::prepare_scoped(&config, Some(execution_boundary))
                         .await
@@ -1360,16 +1382,7 @@ impl Resident {
                     .drain(..)
                     .map(|config| {
                         let pid = Arc::new(AtomicU32::new(0));
-                        let config = if matches!(
-                            self.selection.config.workspace_trust,
-                            WorkspaceTrust::Trusted
-                        ) {
-                            config.with_child_working_dir(crate::lsp::ChildWorkingDir::Fixed(
-                                self.selection.identity.root.clone(),
-                            ))
-                        } else {
-                            config
-                        };
+                        let config = self.selection.configure_working_dir(config);
                         ServerStart {
                             config: config.with_dispatcher_limits(
                                 vec![dispatcher.starts.clone(), local.clone()],

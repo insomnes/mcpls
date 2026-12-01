@@ -16,7 +16,7 @@ use tokio::runtime::Runtime;
 mod args;
 mod logging;
 
-use args::Args;
+use args::{Args, Command};
 // Integration-only dev-dependencies are flagged by `unused_dependencies` under `--lib --bins`.
 #[cfg(test)]
 use {assert_cmd as _, tempfile as _};
@@ -71,8 +71,6 @@ fn main() {
         Err(err) => std::process::exit(Outcome::failed(&err).exit_code()),
     };
 
-    let transport = transport(&args);
-
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -87,10 +85,13 @@ fn main() {
     // Route fatal errors through the tracing subscriber (rather than the
     // default `Result` `Termination` printer) so they honor --log-json too.
     let outcome = block_on_guarded(runtime, async {
-        match run(config, transport).await {
-            Ok(()) => Outcome::Success,
-            Err(err) => Outcome::failed(&err),
-        }
+        let result = match args.command {
+            Some(Command::Doctor { workspace }) => print_doctor_report(config, workspace).await,
+            None => run(config, transport(&args))
+                .await
+                .map(|()| Outcome::Success),
+        };
+        result.unwrap_or_else(|error| Outcome::failed(&error))
     });
 
     std::process::exit(outcome.exit_code());
@@ -227,6 +228,24 @@ async fn run(config: mcpls_core::ServerConfig, transport: mcpls_core::Transport)
 
     tracing::info!("mcpls shutdown complete");
     Ok(())
+}
+
+/// Checks setup and writes the result to stdout. Logging stays on stderr.
+async fn print_doctor_report(
+    config: mcpls_core::ServerConfig,
+    workspace: Option<std::path::PathBuf>,
+) -> Result<Outcome> {
+    let report = match workspace {
+        Some(workspace) => Box::pin(mcpls_core::doctor_for_workspace(config, workspace)).await,
+        None => Box::pin(mcpls_core::doctor(config)).await,
+    }
+    .context("doctor failed")?;
+    let json = serde_json::to_string_pretty(&report).context("failed to encode doctor report")?;
+    writeln!(std::io::stdout().lock(), "{json}").context("failed to write doctor report")?;
+    Ok(match report.verdict {
+        mcpls_core::Verdict::Healthy => Outcome::Success,
+        mcpls_core::Verdict::Unhealthy => Outcome::Failure,
+    })
 }
 
 #[cfg(test)]

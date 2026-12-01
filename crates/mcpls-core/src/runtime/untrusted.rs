@@ -7,7 +7,7 @@
 //! a spawn for it.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -47,6 +47,7 @@ pub struct RefusedServer {
 /// restart nor respawn can reach a spawn for them.
 #[derive(Debug, Default)]
 pub struct StartPlan {
+    pub(crate) not_applicable: BTreeSet<usize>,
     /// Servers to start, with their roots, position encodings and (for the
     /// TypeScript server) the pinned `tsserver` they are initialized with.
     pub admitted: Vec<ServerInitConfig>,
@@ -423,8 +424,9 @@ fn plan_in_mode(
         config.workspace.heuristics_max_depth,
     );
     let mut plan = StartPlan::default();
-    for lsp_config in &config.lsp_servers {
+    for (index, lsp_config) in config.lsp_servers.iter().enumerate() {
         if !markers.applies_to(lsp_config) {
+            plan.not_applicable.insert(index);
             info!(
                 server = %lsp_config.language_id,
                 command = %lsp_config.command,

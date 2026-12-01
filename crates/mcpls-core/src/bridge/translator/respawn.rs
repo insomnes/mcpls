@@ -478,12 +478,12 @@ impl Translator {
         }
     }
 
-    /// Drain the replacement's notification lane and forward its lifecycle
+    /// Drain the server's notification lane and forward its lifecycle
     /// lane into the cache, returning the lifecycle forwarder's handle.
     ///
     /// The forwarder has no cancellation hook (the shutdown watch lives in
     /// `serve_with`'s scope), so it writes until its channel closes.
-    fn spawn_discard_consumer(
+    pub(crate) fn spawn_discard_consumer(
         &self,
         id: &ServerId,
         receivers: NotificationReceivers,
