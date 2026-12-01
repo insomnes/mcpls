@@ -205,6 +205,10 @@ pub enum LocationFormat {
 }
 
 impl LocationFormat {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde calls skip_serializing_if with a reference"
+    )]
     const fn is_absolute(&self) -> bool {
         matches!(self, Self::Uri)
     }

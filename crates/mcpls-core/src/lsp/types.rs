@@ -530,7 +530,7 @@ impl TryFrom<PublishDiagnosticsParams> for DecodedPublish {
 
 /// The readiness bit of the rust-analyzer server status notification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerStatusReading {
+pub enum ServerStatusReading {
     Loading,
     Ready,
 }
@@ -595,9 +595,9 @@ fn decode_publish(params: Option<Value>) -> Result<DecodedPublish, LostPublish> 
 }
 
 /// Maximum open progress tokens kept for one language server.
-pub(crate) const PROGRESS_OPEN_CAP: usize = 64;
+pub const PROGRESS_OPEN_CAP: usize = 64;
 /// Maximum UTF-8 bytes retained per progress token.
-pub(crate) const PROGRESS_TOKEN_MAX_LEN: usize = 256;
+pub const PROGRESS_TOKEN_MAX_LEN: usize = 256;
 
 /// A `$/progress` notification's `value.kind`, decoded from the raw JSON
 /// payload (`ProgressParams::value` is `serde_json::Value`; `gen-lsp-types`

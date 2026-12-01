@@ -157,7 +157,7 @@ macro_rules! name_addressing_note {
 /// Shared description of location source options.
 macro_rules! location_source_note {
     () => {
-        "context:enclosing_symbol adds enclosing metadata. context:symbol_source adds a bounded body to source. broader_context:true requests a location excerpt. include_source:true returns the excerpt in source when neither option claims it. Otherwise the excerpt appears once in broader_context. truncated marks omitted locations. positions_degraded request means uncertain query; response means inexact columns. out_of_workspace is advisory. Resolve relative uri values against workspace_root when present."
+        "context:enclosing_symbol adds metadata. context:symbol_source adds bodies. broader_context and include_source request excerpts. Resolve relative URIs against workspace_root. truncated flags omissions. positions_degraded flags an uncertain query or inexact columns. out_of_workspace is advisory."
     };
 }
 
@@ -1438,7 +1438,7 @@ impl McplsServer {
 
     /// Find all references to a symbol.
     #[tool(
-        description = "Find uses of a symbol. Use locations (default) for exact occurrences or mode:files to choose a file by reported count. Reuse a group’s file_path as path_filter. Results retain server order and duplicates. Files mode groups exact URIs and bounds examples. include_targets adds portable targets. context:symbol_source needs locations mode and adds bodies to source. broader_context adds excerpts. include_source adds excerpts under source, or broader_context with symbol_source. truncated flags omitted results or incomplete counts. indexing_in_progress flags a potentially partial provider result. Resolve relative location URIs against workspace_root when present. out_of_workspace is advisory. positions_degraded request means uncertain query; response means inexact columns.",
+        description = "Find references in server order, including duplicates. mode:files groups exact URIs with bounded examples. Use a group’s file_path as path_filter. include_targets returns portable targets. context:symbol_source adds bodies in locations mode. include_source and broader_context add excerpts. Resolve relative URIs against workspace_root. indexing_in_progress flags a partial index. truncated flags omissions. positions_degraded flags an uncertain query or inexact columns. out_of_workspace is advisory.",
         title = "Find References"
     )]
     async fn get_references(
@@ -1664,7 +1664,7 @@ impl McplsServer {
     // read-only: returns a proposed WorkspaceEdit, does not apply it -- mcpls
     // has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose a workspace rename by position or symbol_name. Ambiguous names return candidates. Prepare on the rename server when supported. status:proposed includes position, preparation and changes (possibly empty). not_renameable contains no edits. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Reject nonempty dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. Check preview.status. Analysis freshness is unknown.",
+        description = "Propose a rename by position or symbol_name. Ambiguous names return candidates. status:proposed carries position, preparation and ordered changes. A change with kind is a file operation. not_renameable has no edits. Reject nonempty dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. Analysis freshness is unknown.",
         title = "Rename Symbol"
     )]
     async fn rename_symbol(
@@ -2062,7 +2062,7 @@ impl McplsServer {
     // read-only: returns proposed CodeAction edits, does not apply them --
     // mcpls has no write-back path today; revisit if that changes.
     #[tool(
-        description = "Propose quick fixes, refactorings or source actions for a range. Use kind_filter:quickfix for fixes. The range must be within the file. full:true includes exact normalized edits. Previews mask configured secrets. Raw edits retain unredacted replacement text. Reject nonempty edit.dropped. positions_degraded:request means an unreliable target; response means inexact edit columns. truncated flags omitted actions, diagnostics or edits. Check preview.status. Analysis freshness is unknown. Command-only actions require separate execution outside MCP.",
+        description = "Propose actions for a range in the file. Use kind_filter:quickfix for fixes. edit.changes can include file operations tagged by kind. Reject nonempty edit.dropped and check preview.status. full:true includes exact raw edits. Previews mask secrets. positions_degraded flags an unreliable target or inexact columns. truncated flags omitted actions, diagnostics or edits. Analysis freshness is unknown. Run command-only actions separately.",
         title = "Code Actions"
     )]
     async fn get_code_actions(

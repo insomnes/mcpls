@@ -24,11 +24,11 @@ use crate::util::lock_std;
 
 /// A point in the order of loads begun.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ProgressMark(u64);
+pub struct ProgressMark(u64);
 
 /// What keeps open work counting as open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoadBasis {
+pub enum LoadBasis {
     /// A token counts from its `begin`, a loading status from its own frame;
     /// later reports do not extend either.
     Begun,
@@ -39,7 +39,7 @@ pub(crate) enum LoadBasis {
 
 /// The load activity of one connection.
 #[derive(Debug, Default)]
-pub(crate) struct LoadWindow {
+pub struct LoadWindow {
     state: StdMutex<State>,
     ended: Notify,
 }

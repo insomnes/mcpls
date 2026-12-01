@@ -174,6 +174,116 @@ fn error_code(error: rmcp::ServiceError, expected: &str) {
     }
 }
 
+/// Files and ranges are selected on the action connection even when a
+/// different server publishes the same source name for the diagnostics tool.
+#[tokio::test]
+async fn code_actions_use_their_own_recent_diagnostics_among_two_providers() {
+    let fixture = Fixture::new(4);
+    let common = std::fs::read_to_string(&fixture.profile).unwrap();
+    let provider = |name: &str, handles: &str| {
+        common
+            .replace(
+                "language_id='python'",
+                &format!("language_id='python'\nname='{name}'"),
+            )
+            .replace(
+                "]\nfile_patterns",
+                &format!(", '{name}']\nhandles=[{handles}]\nfile_patterns"),
+            )
+    };
+    let actions = provider("actions", "'hover','code_actions'");
+    let diagnostics = provider("diagnostics", "'diagnostics'");
+    std::fs::write(&fixture.profile, format!("{actions}{diagnostics}")).unwrap();
+    std::fs::write(fixture.main.join(".action-context"), "").unwrap();
+    let file = fixture.main.join("file.py");
+    let other = fixture.main.join("other.py");
+    std::fs::write(&other, "other = 1\n").unwrap();
+
+    let dispatcher = Dispatcher::new(fixture.config.clone()).unwrap();
+    let (client, task) = connect(fixture.server(dispatcher.clone())).await;
+    call(&client, "get_hover", hover(&fixture.main))
+        .await
+        .unwrap();
+    call(
+        &client,
+        "get_hover",
+        json!({"file_path":other,"line":1,"character":1}),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let report = call(&client, "get_diagnostics", json!({"file_path":file}))
+                .await
+                .unwrap();
+            if report["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|diagnostic| diagnostic["code"] == "diagnostics:file.py")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let action_at_file = || {
+        call(
+            &client,
+            "get_code_actions",
+            json!({
+                "file_path":file, "start_line":1, "start_character":1,
+                "end_line":1, "end_character":2, "kind_filter":"quickfix",
+            }),
+        )
+    };
+    let response = action_at_file().await.unwrap();
+    assert_eq!(
+        response["actions"].as_array().unwrap().len(),
+        1,
+        "{response}"
+    );
+    assert_eq!(response["actions"][0]["title"], "actions:file.py");
+    let frames = fixture.events();
+    let received = frames
+        .iter()
+        .rev()
+        .find(|row| row["method"] == "textDocument/codeAction")
+        .unwrap();
+    let context = &received["params"]["context"]["diagnostics"];
+    assert_eq!(context.as_array().unwrap().len(), 1, "{context}");
+    assert_eq!(context[0]["data"], json!({"provider":"actions"}));
+    assert_eq!(
+        context[0]["range"]["start"],
+        json!({"line":0,"character":0})
+    );
+
+    for (source, expected) in [
+        ("stale = 1\n", None),
+        ("current = 1\n", Some("actions:file.py")),
+        ("clear = 1\n", None),
+    ] {
+        std::fs::write(&file, source).unwrap();
+        call(&client, "get_hover", hover(&fixture.main))
+            .await
+            .unwrap();
+        let reply = action_at_file().await.unwrap();
+        let actions = reply["actions"].as_array().unwrap();
+        let titles: Vec<_> = actions
+            .iter()
+            .map(|action| action["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, expected.into_iter().collect::<Vec<_>>(), "{source}");
+    }
+
+    dispatcher.shutdown().await;
+    client.cancel().await.unwrap();
+    task.await.unwrap();
+}
+
 /// TSX starts its routed provider from either file-scoped support or navigation.
 #[tokio::test]
 async fn cold_tsx_starts_the_routed_provider() {

@@ -6,20 +6,25 @@ use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 
+#[expect(
+    clippy::expect_used,
+    reason = "a failed CLI fixture must stop the test"
+)]
 fn run(config: &Path, workdir: &Path, flags: &[&str], doctor_flags: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mcpls"))
         .env_remove("MCPLS_CONFIG")
         .env_remove("MCPLS_LOG")
         .env_remove("MCPLS_LOG_JSON")
         .env_remove("MCPLS_TRUST_PROJECT_CONFIG")
-        .args(["--config", config.to_str().unwrap()])
+        .arg("--config")
+        .arg(config)
         .args(flags)
         .arg("doctor")
         .args(doctor_flags)
         .current_dir(workdir)
         .stdin(Stdio::null())
         .output()
-        .unwrap()
+        .expect("run mcpls doctor")
 }
 
 fn report(output: &Output) -> Value {
@@ -95,15 +100,14 @@ fn doctor_checks_the_selected_dispatcher_workspace_and_reaps_its_server() {
     fs::write(
         &daemon,
         format!(
-            "[dispatcher]\nenabled = true\n[[dispatcher.workspaces]]\npath = {:?}\nprofile = {profile:?}\n",
-            root
+            "[dispatcher]\nenabled = true\n[[dispatcher.workspaces]]\npath = {root:?}\nprofile = {profile:?}\n"
         ),
     )
     .unwrap();
 
     let missing = run(&daemon, state.path(), &[], &[]);
     assert_eq!(missing.status.code(), Some(1));
-    assert!(missing.stdout.is_empty());
+    assert_eq!(missing.stdout, [] as [u8; 0]);
     assert!(String::from_utf8_lossy(&missing.stderr).contains("doctor --workspace"));
     assert!(!events_path.exists());
 

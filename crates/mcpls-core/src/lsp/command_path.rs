@@ -58,7 +58,7 @@ pub fn resolve_named(
 }
 
 /// Resolve the executable using the configured child working directory.
-pub(crate) fn resolve_from(
+pub fn resolve_from(
     name: &Path,
     config: &LspServerConfig,
     parent_env: impl ParentEnv,

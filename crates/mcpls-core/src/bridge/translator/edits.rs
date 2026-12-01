@@ -1132,42 +1132,28 @@ impl Translator {
         })
     }
 
-    /// The pushed diagnostics of `doc` overlapping `range`, as the server
-    /// published them, for `CodeActionContext`: TypeScript and clangd build
-    /// their quick fixes from these.
-    ///
-    /// Only the routed server's own publish for the synced version (or an
-    /// unversioned one) is sent, since a stale or foreign diagnostic, or one
-    /// without its `data`, can suppress results. The cache bounds and redacts
-    /// messages, so a fix keyed on an affected message may not be offered.
-    async fn context_diagnostics(
+    /// Collect overlapping diagnostics from the connection serving this call.
+    fn context_diagnostics(
         &self,
         doc: &PreparedDocument,
         range: lsp_types::Range,
     ) -> Vec<lsp_types::Diagnostic> {
-        let Some(cache) = &self.notification_cache else {
-            return Vec::new();
-        };
         let synced = self
             .document_tracker
-            .synced_version(doc.path(), doc.server_id());
-        let published = cache
-            .lock()
-            .await
-            .pushed_diagnostics_of(doc.uri(), doc.server_id());
-        let mut context: Vec<lsp_types::Diagnostic> = Vec::new();
-        // One server may publish the same list under two spellings.
+            .synced_version(doc.path(), doc.server_id())
+            .map(crate::bridge::DocumentVersion::get);
+        let published = doc.client().action_diagnostics(doc.uri(), synced);
+        let mut context = Vec::new();
         for diagnostic in published
-            .into_iter()
-            .filter(|info| info.version.is_none() || info.version == synced)
-            .flat_map(|info| info.diagnostics)
+            .iter()
+            .flat_map(|list| list.iter())
             .filter(|diagnostic| overlaps(diagnostic.range, range))
         {
-            if context.len() == MAX_CONTEXT_DIAGNOSTICS {
-                break;
-            }
-            if !context.contains(&diagnostic) {
-                context.push(diagnostic);
+            if !context.contains(diagnostic) {
+                context.push(diagnostic.clone());
+                if context.len() == MAX_CONTEXT_DIAGNOSTICS {
+                    break;
+                }
             }
         }
         context
@@ -1229,7 +1215,7 @@ impl Translator {
                 },
             )
             .await;
-        params.context.diagnostics = self.context_diagnostics(&doc, params.range).await;
+        params.context.diagnostics = self.context_diagnostics(&doc, params.range);
         let response =
             budgeted::<EditRequest<lsp_types::CodeActionRequest>>(doc.client(), params).await?;
         let (server_id, client) = (doc.server_id(), doc.client());
@@ -1325,17 +1311,10 @@ mod tests {
         reason = "LSP snippet placeholders, not format arguments"
     )]
     async fn test_handle_rename_preserves_order_and_drops_snippet_edit() {
-        use std::sync::Arc;
-        use std::time::Duration;
-
-        use tempfile::TempDir;
         use tokio::io::BufReader;
-        use tokio::time::timeout;
         use url::Url;
 
-        use crate::config::ServerId;
-
-        let dir = TempDir::new().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
         let server_id = ServerId::from_static("rust");
         let caps = lsp_types::ServerCapabilities {
             rename_provider: Some(lsp_types::RenameProvider::Bool(true)),
@@ -1346,22 +1325,18 @@ mod tests {
         let file_path = canonical_dir(&dir).join("main.rs");
         fs::write(&file_path, "fn old_name() {}").unwrap();
 
-        let translator = Arc::new(translator);
-        let handle = {
-            let translator = Arc::clone(&translator);
-            let path = file_path.to_str().unwrap().to_string();
-            tokio::spawn(async move {
-                translator
-                    .handle_rename_with_options(
-                        client_path(path),
-                        Position::at(1, 4),
-                        NewName::new("new_name").unwrap(),
-                        true,
-                        None,
-                    )
-                    .await
-            })
-        };
+        let path = client_path(&file_path);
+        let handle = tokio::spawn(async move {
+            translator
+                .handle_rename_with_options(
+                    path,
+                    Position::at(1, 4),
+                    NewName::new("new_name").unwrap(),
+                    true,
+                    None,
+                )
+                .await
+        });
 
         let file_uri = Url::from_file_path(&file_path).unwrap().to_string();
         let destination = file_path.with_file_name("renamed.rs");
@@ -1404,7 +1379,7 @@ mod tests {
         )
         .await;
 
-        let result = timeout(Duration::from_secs(2), handle)
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), handle)
             .await
             .expect("handler call should not hang")
             .unwrap()
@@ -1433,21 +1408,9 @@ mod tests {
         let document = changes[2].as_edit().unwrap();
         assert_eq!(fs::read_to_string(&file_path).unwrap(), "fn old_name() {}");
         assert!(!destination.exists());
-        assert_eq!(
-            document.edits.as_ref().unwrap().len(),
-            1,
-            "the snippet edit must be dropped, not converted to literal text"
-        );
-        assert_eq!(document.edits.as_ref().unwrap()[0].new_text, "new_name");
-        assert!(
-            !document
-                .edits
-                .as_ref()
-                .unwrap()
-                .iter()
-                .any(|e| e.new_text.contains("${1:comment}")),
-            "snippet placeholder syntax must never appear as literal replacement text"
-        );
+        let edits = document.edits.as_ref().unwrap();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].new_text, "new_name");
         assert_eq!(
             dropped.unsupported_snippet_edit, 1,
             "the dropped snippet edit must be tallied so callers can tell the rename is incomplete"

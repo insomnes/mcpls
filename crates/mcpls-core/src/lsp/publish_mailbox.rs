@@ -344,8 +344,18 @@ impl PublishWriter {
     /// recorded as lost; when a replacement does not fit, the older pending
     /// publish of the file is withdrawn too, so the file never reads as
     /// published with content older than what the server last said.
+    #[cfg(test)]
     pub fn publish(&self, publish: DecodedPublish) {
+        self.publish_observing(publish, |_| {});
+    }
+
+    pub(super) fn publish_observing(
+        &self,
+        publish: DecodedPublish,
+        observe: impl FnOnce(&BoundedPublish),
+    ) {
         let (publish, bytes) = BoundedPublish::new(publish);
+        observe(&publish);
         let key = DiagnosticsKey::of(publish.file_uri());
         let limits = self.shared.limits;
         let mut state = lock_std(&self.shared.state);

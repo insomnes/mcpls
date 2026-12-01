@@ -141,7 +141,7 @@ async fn run_init_supervised(
 type StartStream<'a> = Pin<Box<dyn Stream<Item = ServerStartOutcome> + Send + 'a>>;
 
 /// Starts `configs` with at most `limit` in flight at once.
-pub(crate) fn start_servers(
+pub fn start_servers(
     configs: &[ServerInitConfig],
     limit: ServerStartConcurrency,
 ) -> StartStream<'_> {

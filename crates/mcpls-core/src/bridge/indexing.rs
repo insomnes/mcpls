@@ -234,13 +234,6 @@ impl ProgressEntry {
     }
 }
 
-/// Custom notification method rust-analyzer uses to report workspace-load
-/// progress; requires opting in at `initialize` (see `LspServer::initialize`).
-
-/// Boolean field on a [`SERVER_STATUS_METHOD`] payload: `true` once
-/// rust-analyzer's initial workspace load is complete, `false` while it is
-/// still in progress.
-
 /// Once a `Loading` entry has gone this long without a fresh signal, reads
 /// stop trusting it -- see [`IndexingTracker::state`].
 ///

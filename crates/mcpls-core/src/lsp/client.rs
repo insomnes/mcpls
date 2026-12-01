@@ -24,13 +24,15 @@ use crate::lsp::{DropLog, Lane, NotificationSink, ServerMessage};
 use crate::redaction::{RedactedText, Redactions};
 use crate::util::{DropCounter, MAX_ERROR_MESSAGE_CALLER_BYTES};
 
+mod action_diagnostics;
 mod cancel;
 mod load_window;
 mod notification;
 
+use action_diagnostics::ActionDiagnostics;
 use cancel::{InFlightRequest, PendingRegistration, PendingRequests, Resolution};
 use load_window::LoadWindow;
-pub(crate) use load_window::{LoadBasis, ProgressMark};
+pub use load_window::{LoadBasis, ProgressMark};
 use notification::OutboundNotification;
 
 tokio::task_local! {
@@ -330,6 +332,7 @@ pub struct LspClient {
     /// Identity of the connection, shared by every clone.
     connection_id: ConnectionId,
     load_window: Arc<LoadWindow>,
+    action_diagnostics: Arc<ActionDiagnostics>,
 }
 
 /// Identity of one client connection, and so of one server process.
@@ -366,6 +369,7 @@ impl Clone for LspClient {
             redactions: Arc::clone(&self.redactions),
             connection_id: self.connection_id,
             load_window: Arc::clone(&self.load_window),
+            action_diagnostics: Arc::clone(&self.action_diagnostics),
         }
     }
 }
@@ -386,6 +390,13 @@ struct InboundState {
     redactions: Arc<Redactions>,
     settings: Option<Arc<LspSettings>>,
     load_window: Arc<LoadWindow>,
+    action_diagnostics: Arc<ActionDiagnostics>,
+}
+
+impl InboundState {
+    fn deliver(&self, route: Route<'_>) -> Delivery {
+        LspClient::deliver(route, &self.action_diagnostics)
+    }
 }
 
 /// Where an inbound notification goes, with the sender that takes it; see
@@ -469,6 +480,7 @@ impl LspClient {
             redactions: Arc::default(),
             connection_id: ConnectionId::next(),
             load_window: Arc::default(),
+            action_diagnostics: Arc::default(),
         }
     }
 
@@ -540,6 +552,7 @@ impl LspClient {
             .as_ref()
             .map(|watching| watching.backend.clone());
         let load_window = Arc::default();
+        let action_diagnostics = Arc::default();
         let receiver_task = tokio::spawn(Self::message_loop(
             transport,
             command_rx,
@@ -550,6 +563,7 @@ impl LspClient {
                 redactions: Arc::clone(&redactions),
                 settings: Self::shared_settings(&config),
                 load_window: Arc::clone(&load_window),
+                action_diagnostics: Arc::clone(&action_diagnostics),
             },
         ));
 
@@ -566,6 +580,7 @@ impl LspClient {
             redactions,
             connection_id: ConnectionId::next(),
             load_window,
+            action_diagnostics,
         }
     }
 
@@ -581,6 +596,18 @@ impl LspClient {
 
     pub(crate) const fn tracks_indexing(&self) -> bool {
         self.config.indexing.is_auto()
+    }
+
+    pub(super) fn retain_action_diagnostics(&self, roots: crate::bridge::WorkspaceRoots) {
+        self.action_diagnostics.enable(roots);
+    }
+
+    pub(crate) fn action_diagnostics(
+        &self,
+        uri: &lsp_types::Uri,
+        version: Option<i32>,
+    ) -> Vec<Arc<[lsp_types::Diagnostic]>> {
+        self.action_diagnostics.for_document(uri, version)
     }
 
     /// Identity of the connection this client and its clones talk over.
@@ -1223,7 +1250,7 @@ impl LspClient {
     /// Sends `route` to its lane. The mailbox coalesces per file and records
     /// what it cannot hold, so a diagnostics burst is never dropped
     /// unrecorded; the other lanes report a full or closed channel.
-    fn deliver(route: Route<'_>) -> Delivery {
+    fn deliver(route: Route<'_>, actions: &ActionDiagnostics) -> Delivery {
         let delivery = |lane, delivered: bool| {
             if delivered {
                 Delivery::Delivered
@@ -1238,10 +1265,12 @@ impl LspClient {
                     items = publish.diagnostics().len(),
                     "Forwarding diagnostics"
                 );
-                sink.publishes().publish(publish);
+                sink.publishes()
+                    .publish_observing(publish, |publish| actions.observe(publish));
                 Delivery::Delivered
             }
             Route::Lost(sink, lost) => {
+                actions.lose(&lost);
                 sink.publishes().lose(lost);
                 Delivery::Delivered
             }
@@ -1293,6 +1322,7 @@ impl LspClient {
                             transport.send(&value).await?;
                         }
                         ClientCommand::SendNotification { method, params } => {
+                            inbound.action_diagnostics.forget_if_closed(&method, params.as_ref());
                             let notification = serde_json::to_value(JsonRpcNotification {
                                 jsonrpc: JsonRpcVersion,
                                 method,
@@ -1463,7 +1493,7 @@ impl LspClient {
                 transport.send(&serde_json::to_value(&reply)?).await?;
             }
             InboundMessage::UndecodableNotification(DroppedNotification::Publish(lost)) => {
-                Self::deliver(Self::route(LspNotification::LostPublish(lost), lanes));
+                inbound.deliver(Self::route(LspNotification::LostPublish(lost), lanes));
             }
             InboundMessage::UndecodableNotification(DroppedNotification::Other)
             | InboundMessage::UndecodableFrame => {}
@@ -1516,7 +1546,7 @@ impl LspClient {
                     }
                 }
 
-                if let Delivery::Dropped(lane) = Self::deliver(route) {
+                if let Delivery::Dropped(lane) = inbound.deliver(route) {
                     DropLog::of(lane).record(&notification.method);
                 }
             }
@@ -2504,13 +2534,17 @@ mod tests {
         let (lifecycle_tx, lifecycle_rx) = mpsc::channel(1);
         drop(lifecycle_rx);
 
-        let delivery = LspClient::deliver(Route::Lifecycle(
-            &lifecycle_tx,
-            other("experimental/serverStatus"),
-        ));
+        let actions = ActionDiagnostics::default();
+        let delivery = LspClient::deliver(
+            Route::Lifecycle(&lifecycle_tx, other("experimental/serverStatus")),
+            &actions,
+        );
 
         assert_eq!(delivery, Delivery::Dropped(Lane::Lifecycle));
-        assert_eq!(LspClient::deliver(Route::Floor), Delivery::Delivered);
+        assert_eq!(
+            LspClient::deliver(Route::Floor, &actions),
+            Delivery::Delivered
+        );
     }
 
     #[test]
@@ -2764,6 +2798,7 @@ mod tests {
             redactions: Arc::default(),
             connection_id: ConnectionId::next(),
             load_window: Arc::default(),
+            action_diagnostics: Arc::default(),
         };
 
         let (tx1, rx1) = oneshot::channel::<Result<Value>>();

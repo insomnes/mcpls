@@ -278,7 +278,6 @@ async fn serve_with_inner(config: ServerConfig, transport: Transport) -> Result<
         return result;
     }
 
-    let runtime = WorkspaceRuntime::prepare(&config).await?;
     let WorkspaceRuntime {
         translator,
         notification_cache,
@@ -287,7 +286,7 @@ async fn serve_with_inner(config: ServerConfig, transport: Transport) -> Result<
         applicable_configs,
         refusals,
         ..
-    } = runtime;
+    } = WorkspaceRuntime::prepare(&config).await?;
     let (project_config_status, mcp) = (config.project_config_status, config.mcp);
     let max_concurrent_server_starts = config.workspace.max_concurrent_server_starts;
     // Shared state, built BEFORE LSP initialization so the MCP server can answer
@@ -309,10 +308,10 @@ async fn serve_with_inner(config: ServerConfig, transport: Transport) -> Result<
     let _cancel_on_drop = cancel.clone().drop_guard();
 
     let lsp_init_handle = if applicable_configs.is_empty() {
-        warn_protocol_only(if !refusals.is_empty() {
-            ProtocolOnlyCause::AllRefused
-        } else {
+        warn_protocol_only(if refusals.is_empty() {
             ProtocolOnlyCause::NothingConfigured
+        } else {
+            ProtocolOnlyCause::AllRefused
         });
         None
     } else {

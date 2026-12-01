@@ -26,6 +26,32 @@ def wait_for_release(gate):
         time.sleep(0.01)
 
 
+def publish_action_context(params):
+    text = params["textDocument"]
+    content = text.get("text", params.get("contentChanges", [{}])[0].get("text", ""))
+    version = text["version"]
+    file = text["uri"].rsplit("/", 1)[-1]
+    diagnostic = {
+        "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}},
+        "message": "authored action diagnostic",
+        "source": "fixture",
+        "code": f"{symbol_file.name}:{file}",
+        "data": {"provider": symbol_file.name},
+    }
+    diagnostics = [] if "clear" in content else [diagnostic, {
+        **diagnostic,
+        "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}},
+        "code": "wrong-range",
+    }]
+    if "stale" in content:
+        version += 1
+    send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
+        "uri": text["uri"], "version": version, "diagnostics": diagnostics,
+    }})
+
+
+action_context = (root / ".action-context").exists()
+
 event("start")
 while True:
     headers = {}
@@ -47,7 +73,9 @@ while True:
         (root / ".exit-on-hover").unlink()
         sys.exit(0)
     alias_mode = (root / ".publish-aliases").exists() and params.get("textDocument", {}).get("uri", "").endswith("/file.py")
-    if method in ("textDocument/didOpen", "textDocument/didChange") and alias_mode:
+    if action_context and method in ("textDocument/didOpen", "textDocument/didChange"):
+        publish_action_context(params)
+    elif method in ("textDocument/didOpen", "textDocument/didChange") and alias_mode:
         publications = [(root / f"alias{i}.py", f"A{i}") for i in range(1, 9)] if method.endswith("didOpen") else [(root / "file.py", "C")] + [(root / f"alias{i}.py", "done" if i == 8 else f"A{i}") for i in range(2, 9)]
         for published, message in publications:
             send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {
@@ -69,6 +97,9 @@ while True:
             continue
         result = {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True,
                                    "workspaceSymbolProvider": True, "callHierarchyProvider": True, "typeHierarchyProvider": True}}
+        if action_context:
+            result["capabilities"]["codeActionProvider"] = True
+            result["capabilities"]["textDocumentSync"] = 1
         if (root / ".inlay-peer").exists():
             result["capabilities"]["inlayHintProvider"] = {"resolveProvider": True}
         if symbol_file and (root / f".disable-symbols-{symbol_file.name}").exists():
@@ -95,6 +126,10 @@ while True:
         target = root / (root / ".definition-target").read_text().strip()
         result = [{"uri": target.as_uri(), "range": {"start": {"line": 1, "character": 13},
                    "end": {"line": 1, "character": 18}}}]
+    elif method == "textDocument/codeAction" and action_context:
+        context = params["context"]["diagnostics"]
+        result = [{"title": diagnostic["code"], "kind": "quickfix"} for diagnostic in context
+                  if diagnostic["data"]["provider"] == symbol_file.name]
     elif method == "textDocument/diagnostic":
         if (root / ".diagnostics-error.json").exists():
             send({"jsonrpc": "2.0", "id": request["id"], "error": {"code": json.loads((root / ".diagnostics-error.json").read_text()), "message": "authored diagnostic failure"}})

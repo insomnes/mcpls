@@ -161,7 +161,9 @@ Arguments: `file_path`, the four range fields, and optional `full` (default `fal
 }
 ```
 
-The tool sends up to 64 cached diagnostics from the selected language server for the selected document. They must overlap or touch the range and match the synced version, or be unversioned. TypeScript Language Server and clangd use them to offer quick fixes. Available diagnostic `data` is retained. The cache can shorten or redact messages, which can affect fixes that use the full message.
+The tool sends up to 64 diagnostics published by the server that handles the action, even when a different server handles `get_diagnostics`. Diagnostics must name the selected document, overlap or touch the range, and match the synced version or have no version. TypeScript Language Server and clangd use this context to offer quick fixes. Available diagnostic `data` is retained.
+
+Each code-action connection keeps at most 32 recent URI entries or 4 MiB of diagnostic payloads. An empty publication clears that URI entry. A server may publish after the request begins, so early calls can have less context. Diagnostic message shortening or redaction can affect fixes that depend on the complete message.
 
 An action's `edit.changes` can contain the same [ordered file operations](#rename_symbol) as a rename proposal.
 

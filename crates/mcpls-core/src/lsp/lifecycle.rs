@@ -1323,6 +1323,15 @@ impl LspServer {
             "Server capabilities received"
         );
 
+        let handles = &config.server_config().handles;
+        if handles
+            .as_ref()
+            .is_none_or(|tools| tools.contains(crate::config::ToolKind::CodeActions))
+            && crate::bridge::Capability::CodeActions.is_supported(&result.capabilities)
+        {
+            client.retain_action_diagnostics(config.workspace_roots().clone());
+        }
+
         notify_handshake::<InitializedNotification>(
             client,
             InitPhase::Initialized,
@@ -1950,7 +1959,8 @@ mod tests {
     }
 
     #[test]
-    fn test_client_capabilities_advertises_versioned_diagnostics_with_related_information() {
+    fn test_client_capabilities_advertises_versioned_diagnostics_with_related_information_and_data()
+    {
         let capabilities = LspServer::client_capabilities(&PositionEncodings::DEFAULT, None)
             .text_document
             .and_then(|t| t.publish_diagnostics)
@@ -1962,6 +1972,7 @@ mod tests {
                 version_support: Some(true),
                 diagnostics_capabilities: lsp_types::DiagnosticsCapabilities {
                     related_information: Some(true),
+                    data_support: Some(true),
                     ..Default::default()
                 },
             }

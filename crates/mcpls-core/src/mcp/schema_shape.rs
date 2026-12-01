@@ -286,6 +286,19 @@ fn location_tool(name: &str) -> bool {
     )
 }
 
+/// Remove non-standard unsigned format annotations from large output schemas.
+fn omits_unsigned_format(name: &str) -> bool {
+    location_tool(name)
+        || matches!(
+            name,
+            "get_incoming_calls"
+                | "get_outgoing_calls"
+                | "rename_symbol"
+                | "preview_file_move"
+                | "get_code_actions"
+        )
+}
+
 /// Compact output annotations while retaining the workspace containment warning.
 fn shape_output_schema(tool: &mut Tool, usage: &DefinitionUsage) {
     if let Some(output) = tool.output_schema.as_mut() {
@@ -329,10 +342,7 @@ fn shape_output_schema(tool: &mut Tool, usage: &DefinitionUsage) {
             let mut schema = Schema::from(std::mem::take(Arc::make_mut(output)));
             RecursiveTransform(ShortenDescriptions(DescriptionCap::dropping(0)))
                 .transform(&mut schema);
-            if matches!(
-                tool.name.as_ref(),
-                "get_references" | "get_incoming_calls" | "get_outgoing_calls"
-            ) {
+            if omits_unsigned_format(tool.name.as_ref()) {
                 RecursiveTransform(OmitUnsignedFormat).transform(&mut schema);
             }
             if let Value::Object(mut shaped) = Value::from(schema) {
@@ -1511,6 +1521,11 @@ mod tests {
                             .unwrap()
                             .remove("ServerOutcome");
                     }
+                }
+                if schema_index == 1 && omits_unsigned_format(before.name.as_ref()) {
+                    let mut compact = Schema::try_from(old).unwrap();
+                    RecursiveTransform(OmitUnsignedFormat).transform(&mut compact);
+                    old = compact.into();
                 }
                 assert_eq!(old, new, "{}: structure changed", before.name);
             }
